@@ -104,6 +104,23 @@ describe("dash replacement", () => {
   });
 });
 
+describe("dash replacement edge cases", () => {
+  it("keeps a unit range as a hyphenated range", async () => {
+    const md = skillMd(
+      "description: Generates premium 44.1 kHz stereo vocal tracks, 5 s\u20135 min, $0.0083/s",
+    );
+    expect(await describeFrom(md)).toBe(
+      "Generates premium 44.1 kHz stereo vocal tracks, 5 s-5 min, $0.0083/s",
+    );
+  });
+
+  it("leaves no dangling separator after a trailing dash", async () => {
+    expect(await describeFrom(skillMd("description: Ends with dash \u2014"))).toBe(
+      "Ends with dash",
+    );
+  });
+});
+
 describe("truncation", () => {
   it("keeps short text unchanged", () => {
     expect(truncateDescription("Short.")).toBe("Short.");

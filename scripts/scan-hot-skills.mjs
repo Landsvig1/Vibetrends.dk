@@ -589,15 +589,17 @@ export function extractFrontmatterDescription(text) {
 
 /**
  * Site copy has no em or en dashes. A spaced dash becomes a sentence break
- * with the next letter capitalised; a dash inside a number range becomes a
- * hyphen; any other unspaced dash becomes a comma.
+ * with the next letter capitalised; a dash touching a digit (a range such as
+ * `5 s\u20135 min`) becomes a hyphen; any other unspaced dash becomes a comma.
  */
 export function replaceDashes(text) {
   return text
-    .replace(/(\d)[\u2013\u2014](\d)/g, '$1-$2')
+    .replace(/(\S)[\u2013\u2014](\d)/g, '$1-$2')
+    .replace(/(\d)[\u2013\u2014](\S)/g, '$1-$2')
     .replace(/\s+[\u2013\u2014]\s+(\S)/g, (_, next) => `. ${next.toUpperCase()}`)
     .replace(/\s*[\u2013\u2014]\s*/g, ', ')
-    .replace(/([.!?:;,])\. /g, '$1 ');
+    .replace(/([.!?:;,])\. /g, '$1 ')
+    .replace(/[\s,]+$/, '');
 }
 
 /**
