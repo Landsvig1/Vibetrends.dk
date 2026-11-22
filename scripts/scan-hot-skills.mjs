@@ -544,6 +544,81 @@ export function renderPrBody(week, board, report, notes, extras = {}) {
   return stripDashes(lines.join('\n') + '\n');
 }
 
+const DESCRIPTION_MAX = 280;
+
+/**
+ * Read the `description` value out of a SKILL.md frontmatter block. Handles
+ * single-line plain and quoted values, folded (`>`, `>-`) and literal (`|`,
+ * `|-`) block scalars, and plain multi-line scalars. Everything is returned as
+ * one line: this is a one-paragraph description, so folds and newlines both
+ * become single spaces. Returns null when there is no frontmatter or no
+ * description key in it.
+ */
+export function extractFrontmatterDescription(text) {
+  const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/);
+  if (lines[0]?.trim() !== '---') return null;
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
+  const fm = lines.slice(1, end === -1 ? lines.length : end);
+
+  const start = fm.findIndex((l) => /^description:/.test(l));
+  if (start === -1) return null;
+
+  const rest = fm[start].slice('description:'.length).trim();
+  const continuation = [];
+  for (let i = start + 1; i < fm.length; i++) {
+    const l = fm[i];
+    if (l.trim() === '' || /^\s/.test(l)) continuation.push(l.trim());
+    else break;
+  }
+
+  const isBlockScalar = /^[>|][+-]?\d*\s*(#.*)?$/.test(rest);
+  let value = (isBlockScalar ? continuation : [rest, ...continuation])
+    .filter(Boolean)
+    .join(' ');
+
+  const quote = value[0];
+  if ((quote === '"' || quote === "'") && value.length > 1 && value.endsWith(quote)) {
+    value = value.slice(1, -1);
+    value =
+      quote === '"'
+        ? value.replace(/\\(["\\])/g, '$1')
+        : value.replace(/''/g, "'");
+  }
+  return value.replace(/\s+/g, ' ').trim() || null;
+}
+
+/**
+ * Site copy has no em or en dashes. A spaced dash becomes a sentence break
+ * with the next letter capitalised; a dash inside a number range becomes a
+ * hyphen; any other unspaced dash becomes a comma.
+ */
+export function replaceDashes(text) {
+  return text
+    .replace(/(\d)[\u2013\u2014](\d)/g, '$1-$2')
+    .replace(/\s+[\u2013\u2014]\s+(\S)/g, (_, next) => `. ${next.toUpperCase()}`)
+    .replace(/\s*[\u2013\u2014]\s*/g, ', ')
+    .replace(/([.!?:;,])\. /g, '$1 ');
+}
+
+/**
+ * Cap at `max` characters without cutting a word. Prefers ending on a full
+ * sentence; otherwise cuts at a word boundary and appends an ellipsis.
+ */
+export function truncateDescription(text, max = DESCRIPTION_MAX) {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const sentenceEnd = Math.max(
+    head.lastIndexOf('. '),
+    head.lastIndexOf('! '),
+    head.lastIndexOf('? '),
+  );
+  if (sentenceEnd >= max / 2) return head.slice(0, sentenceEnd + 1);
+  const room = text.slice(0, max - 3);
+  const atBoundary = /\s/.test(text[max - 3] ?? '');
+  const cut = atBoundary ? room : room.slice(0, Math.max(room.lastIndexOf(' '), 0));
+  return `${cut.replace(/[\s,;:.\-]+$/, '')}...`;
+}
+
 /**
  * Try fetching genuine SKILL.md description from GitHub raw content.
  */
@@ -569,14 +644,10 @@ export async function fetchUpstreamSkillDescription(repo, slug, fallbackTitle) {
       const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
       if (!res.ok) continue;
       const text = await res.text();
-      // Match frontmatter description: "..." or description: > \n ... or description: ...
-      const descMatch = /^description:\s*(?:>|\|)?\s*\n?([^\n\r]+)/m.exec(text);
-      if (descMatch && descMatch[1]) {
-        let desc = descMatch[1].trim().replace(/^["']|["']$/g, '').trim();
-        if (desc.length > 5 && !desc.startsWith('http')) {
-          if (desc.length > 280) desc = desc.slice(0, 277) + '...';
-          return desc;
-        }
+      const raw = extractFrontmatterDescription(text);
+      if (raw) {
+        const desc = truncateDescription(replaceDashes(raw));
+        if (desc.length > 5 && !desc.startsWith('http')) return desc;
       }
     } catch {
       // Ignore candidate timeouts
@@ -590,9 +661,7 @@ export async function fetchUpstreamSkillDescription(repo, slug, fallbackTitle) {
         'User-Agent': 'vibetrends-dk-hot-scan',
       });
       if (repoData?.description && repoData.description.trim().length > 10) {
-        let repoDesc = repoData.description.trim();
-        if (repoDesc.length > 280) repoDesc = repoDesc.slice(0, 277) + '...';
-        return repoDesc;
+        return truncateDescription(replaceDashes(repoData.description.trim()));
       }
     } catch {
       // Ignore
