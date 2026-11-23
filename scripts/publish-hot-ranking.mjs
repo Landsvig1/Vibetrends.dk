@@ -101,6 +101,133 @@ export function parseManifest(markdown) {
   return sorted;
 }
 
+/**
+ * Two manifest rows can resolve to one skill id, for instance a `new:<slug>`
+ * row whose slug already exists in the catalog. The primary key is
+ * (week, skill_id), so keep the first (best-positioned) row and drop the rest.
+ */
+export function dedupeBySkillId(rows) {
+  const seen = new Set();
+  const keep = [];
+  const dropped = [];
+  for (const r of rows) {
+    if (seen.has(r.skillId)) dropped.push(r);
+    else {
+      seen.add(r.skillId);
+      keep.push(r);
+    }
+  }
+  return { keep, dropped };
+}
+
+/**
+ * Publish one week's ranking in a single transaction. Takes the DB client so a
+ * test can drive it with a mock.
+ */
+export async function publishWeek(client, week, parsed) {
+  // One transaction per week: a half-written ranking would be an ordering
+  // with holes, which the read path would render as a real board.
+  await client.query('begin');
+  try {
+    const idMap = new Map();
+
+    // 1. Auto-provision any new skills into public.skills
+    if (parsed.newSkills && parsed.newSkills.length > 0) {
+      for (const skill of parsed.newSkills) {
+        const slug = skill.slug.trim().toLowerCase();
+        const { rows: existing } = await client.query(
+          `select id from public.skills where slug = $1 limit 1`,
+          [slug]
+        );
+        if (existing.length > 0) {
+          idMap.set(`new:${slug}`, existing[0].id);
+          idMap.set(slug, existing[0].id);
+          console.log(`${week}: skill ${slug} already exists in catalog as ${existing[0].id}`);
+        } else {
+          const newId = `s_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+          const title = skill.title || slug;
+          const category = skill.category || 'fullstack-devops';
+          const descriptionEn = skill.description_en || `Trending AI skill for ${title}.`;
+          const vibeCoder = skill.vibe_coder || 'Community';
+          const tags = Array.isArray(skill.tags) && skill.tags.length > 0 ? skill.tags : [slug, category, 'hot'];
+          const githubUrl = skill.github_url || null;
+          const source = skill.source || 'skills.sh';
+
+          const insertRes = await client.query(
+            `insert into public.skills (
+               id, slug, title_da, title_en, vibe_coder, vibe_coder_title_da, vibe_coder_title_en,
+               rating, reviews_count, description_da, description_en, category, tags,
+               github_url, source, review_state, is_danish
+             ) values (
+               $1, $2, $3, $4, $5, 'Community-bidragyder', 'Community Contributor',
+               5.0, 0, NULL, $6, $7, $8,
+               $9, $10, 'approved', false
+             ) returning id`,
+            [newId, slug, title, title, vibeCoder, descriptionEn, category, tags, githubUrl, source]
+          );
+          const createdId = insertRes.rows[0].id;
+          idMap.set(`new:${slug}`, createdId);
+          idMap.set(slug, createdId);
+          console.log(`${week}: onboarded new skill ${slug} -> ${createdId} (${title})`);
+        }
+      }
+    }
+
+    // Replace rather than append. Re-running this (a re-merge, a retried
+    // job) must converge on exactly what the manifest says.
+    await client.query('delete from public.skill_hot_rankings where week = $1', [week]);
+
+    // Resolve skill IDs for any new: prefixed rows
+    const mappedRows = parsed.map((r) => {
+      if (r.skillId.startsWith('new:') || idMap.has(r.skillId)) {
+        const mapped = idMap.get(r.skillId);
+        return mapped ? { ...r, skillId: mapped } : r;
+      }
+      return r;
+    });
+
+    const { keep: resolvedRows, dropped: duplicates } = dedupeBySkillId(mappedRows);
+    for (const d of duplicates) {
+      console.log(`${week}: dropping duplicate ${d.skillId} at position ${d.position}`);
+    }
+
+    // Skills deleted between proposal and merge would violate the foreign
+    // key and abort the whole week. Drop them instead: the read path
+    // already renders the remainder when a ranked row goes missing.
+    const { rows: live } = await client.query(
+      `select id from public.skills where id = any($1::text[]) and review_state = 'approved'`,
+      [resolvedRows.map((r) => r.skillId)]
+    );
+    const liveIds = new Set(live.map((r) => r.id));
+    const missing = resolvedRows.filter((r) => !liveIds.has(r.skillId));
+    for (const m of missing) console.log(`${week}: skipping ${m.skillId} (not an approved skill)`);
+
+    const keep = resolvedRows.filter((r) => liveIds.has(r.skillId));
+    if (keep.length === 0) {
+      console.log(`${week}: nothing left after dropping missing skills — publishing nothing.`);
+      await client.query('rollback');
+      return;
+    }
+
+    const v = [];
+    const p = [];
+    keep.forEach((r, i) => {
+      const b = i * 4;
+      v.push(`($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4})`);
+      p.push(week, r.skillId, i + 1, r.score);
+    });
+    await client.query(
+      `insert into public.skill_hot_rankings (week, skill_id, position, score) values ${v.join(', ')}`,
+      p
+    );
+    await client.query('commit');
+    console.log(`${week}: published ${keep.length} entries.`);
+  } catch (error) {
+    await client.query('rollback');
+    throw error;
+  }
+}
+
 async function revalidate() {
   const secret = process.env.REVALIDATE_SECRET;
   const site = (process.env.SITE_URL || 'https://vibetrends.dk').replace(/\/$/, '');
@@ -159,102 +286,7 @@ async function main() {
         continue;
       }
 
-      // One transaction per week: a half-written ranking would be an ordering
-      // with holes, which the read path would render as a real board.
-      await client.query('begin');
-      try {
-        const idMap = new Map();
-
-        // 1. Auto-provision any new skills into public.skills
-        if (parsed.newSkills && parsed.newSkills.length > 0) {
-          for (const skill of parsed.newSkills) {
-            const slug = skill.slug.trim().toLowerCase();
-            const { rows: existing } = await client.query(
-              `select id from public.skills where slug = $1 limit 1`,
-              [slug]
-            );
-            if (existing.length > 0) {
-              idMap.set(`new:${slug}`, existing[0].id);
-              idMap.set(slug, existing[0].id);
-              console.log(`${week}: skill ${slug} already exists in catalog as ${existing[0].id}`);
-            } else {
-              const newId = `s_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-              const title = skill.title || slug;
-              const category = skill.category || 'fullstack-devops';
-              const descriptionEn = skill.description_en || `Trending AI skill for ${title}.`;
-              const vibeCoder = skill.vibe_coder || 'Community';
-              const tags = Array.isArray(skill.tags) && skill.tags.length > 0 ? skill.tags : [slug, category, 'hot'];
-              const githubUrl = skill.github_url || null;
-              const source = skill.source || 'skills.sh';
-
-              const insertRes = await client.query(
-                `insert into public.skills (
-                   id, slug, title_da, title_en, vibe_coder, vibe_coder_title_da, vibe_coder_title_en,
-                   rating, reviews_count, description_da, description_en, category, tags,
-                   github_url, source, review_state, is_danish
-                 ) values (
-                   $1, $2, $3, $4, $5, 'Community-bidragyder', 'Community Contributor',
-                   5.0, 0, NULL, $6, $7, $8,
-                   $9, $10, 'approved', false
-                 ) returning id`,
-                [newId, slug, title, title, vibeCoder, descriptionEn, category, tags, githubUrl, source]
-              );
-              const createdId = insertRes.rows[0].id;
-              idMap.set(`new:${slug}`, createdId);
-              idMap.set(slug, createdId);
-              console.log(`${week}: onboarded new skill ${slug} -> ${createdId} (${title})`);
-            }
-          }
-        }
-
-        // Replace rather than append. Re-running this (a re-merge, a retried
-        // job) must converge on exactly what the manifest says.
-        await client.query('delete from public.skill_hot_rankings where week = $1', [week]);
-
-        // Resolve skill IDs for any new: prefixed rows
-        const resolvedRows = parsed.map((r) => {
-          if (r.skillId.startsWith('new:') || idMap.has(r.skillId)) {
-            const mapped = idMap.get(r.skillId);
-            return mapped ? { ...r, skillId: mapped } : r;
-          }
-          return r;
-        });
-
-        // Skills deleted between proposal and merge would violate the foreign
-        // key and abort the whole week. Drop them instead: the read path
-        // already renders the remainder when a ranked row goes missing.
-        const { rows: live } = await client.query(
-          `select id from public.skills where id = any($1::text[]) and review_state = 'approved'`,
-          [resolvedRows.map((r) => r.skillId)]
-        );
-        const liveIds = new Set(live.map((r) => r.id));
-        const missing = resolvedRows.filter((r) => !liveIds.has(r.skillId));
-        for (const m of missing) console.log(`${week}: skipping ${m.skillId} (not an approved skill)`);
-
-        const keep = resolvedRows.filter((r) => liveIds.has(r.skillId));
-        if (keep.length === 0) {
-          console.log(`${week}: nothing left after dropping missing skills — publishing nothing.`);
-          await client.query('rollback');
-          continue;
-        }
-
-        const v = [];
-        const p = [];
-        keep.forEach((r, i) => {
-          const b = i * 4;
-          v.push(`($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4})`);
-          p.push(week, r.skillId, i + 1, r.score);
-        });
-        await client.query(
-          `insert into public.skill_hot_rankings (week, skill_id, position, score) values ${v.join(', ')}`,
-          p
-        );
-        await client.query('commit');
-        console.log(`${week}: published ${keep.length} entries.`);
-      } catch (error) {
-        await client.query('rollback');
-        throw error;
-      }
+      await publishWeek(client, week, parsed);
     }
   } finally {
     await client.end();
