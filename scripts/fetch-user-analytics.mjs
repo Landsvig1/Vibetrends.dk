@@ -18,6 +18,7 @@ import {
   classifyAccount,
   summarizeAccounts,
   copyRateByPath,
+  summarizeMcpCalls,
 } from './lib/analyticsDelta.mjs';
 import { getSeoData } from './lib/seoTelemetry.mjs';
 
@@ -224,6 +225,32 @@ export async function getSupabaseData(days = 30) {
       funnel = { error: `analytics_events utilgængelig: ${e.message}` };
     }
 
+    // MCP calls: one mcp_call row per JSON-RPC request to /api/mcp. Column
+    // mapping in src/lib/mcpCallEvents.ts. session_id rotates daily, so
+    // sessions are counted distinct per day and summed.
+    let mcpCalls = null;
+    try {
+      const grouped = (await q(`
+        SELECT item_type, item_slug, path, host_slug, snippet, count(*) as calls
+        FROM public.analytics_events
+        WHERE event_name = 'mcp_call'
+          AND occurred_at >= NOW() - INTERVAL '${days} days'
+        GROUP BY 1, 2, 3, 4, 5
+      `)).rows;
+      const sessions = (await q(`
+        SELECT coalesce(sum(n), 0) as daily_sessions FROM (
+          SELECT date_trunc('day', occurred_at), count(distinct session_id) as n
+          FROM public.analytics_events
+          WHERE event_name = 'mcp_call'
+            AND occurred_at >= NOW() - INTERVAL '${days} days'
+          GROUP BY 1
+        ) d
+      `)).rows[0].daily_sessions;
+      mcpCalls = summarizeMcpCalls(grouped, sessions);
+    } catch (e) {
+      mcpCalls = { error: `mcp_call utilgængelig: ${e.message}` };
+    }
+
     await client.end();
 
     const humans = accounts.human;
@@ -241,6 +268,7 @@ export async function getSupabaseData(days = 30) {
       apiActivity: rateLimitActivity.rows,
       userProfiles,
       funnel,
+      mcpCalls,
     };
   } catch (e) {
     return { error: `Supabase error: ${e.message}` };

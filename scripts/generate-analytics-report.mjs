@@ -84,6 +84,18 @@ async function main() {
       console.log(`    ${r.path}: ${r.copySessions}/${r.visitors} (${r.rate == null ? 'n/a' : `${r.rate}%`})`);
     }
   }
+  const m = data.supabase?.mcpCalls;
+  if (m && !m.error) {
+    const fmt = (list, n = 8) => list.slice(0, n).map(r => `${r.name} ${r.calls}`).join(', ') || 'ingen';
+    console.log(`  MCP-kald:        ${m.total} kald, ${m.dailySessions} daglige sessioner`);
+    console.log(`    metode: ${fmt(m.byMethod)}`);
+    console.log(`    værktøj: ${fmt(m.byTool)}`);
+    console.log(`    læs/skriv: ${fmt(m.byAccess)}`);
+    console.log(`    klient: ${fmt(m.byClient)}`);
+    console.log(`    udfald: ${fmt(m.byOutcome)}`);
+  } else if (m?.error) {
+    console.log(`  MCP-kald:        utilgængelig (${m.error})`);
+  }
   console.log(`  Vækstmuligheder: ${opps.length} identificerede søgeord`);
 
   const s = data.seo;
