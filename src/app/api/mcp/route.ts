@@ -24,6 +24,13 @@ import {
 import { resolveRequestIdentity, supabasePublic } from "@/lib/supabase-server";
 import { pendingSubmissionBody, reviewStateForWrite } from "@/lib/reviewGate";
 import { resolveWriteLimit, checkRateLimit, getClientIp, hashIp } from "@/lib/rate-limit";
+import {
+  clientFamily,
+  dailySessionId,
+  methodBucket,
+  recordMcpCall,
+  type McpCallEvent,
+} from "@/lib/mcpCallEvents";
 import { isReservedAuthor, mayUseReservedAuthor, RESERVED_AUTHOR_MESSAGE } from "@/lib/reservedNames";
 import { ContentWriteError } from "@/lib/contentWriteErrors";
 import { SKILL_CATEGORY_SLUGS, SKILL_CATEGORIES } from "@/lib/skillCategories";
@@ -373,6 +380,9 @@ const WRITE_TOOLS = new Set([
   "submit_blog_post",
 ]);
 
+// Known tool names, including the upvote_project alias, for the analytics event.
+const TOOL_NAMES = new Set([...TOOLS.map((t) => t.name), ...WRITE_TOOLS]);
+
 // Write tools that publish a row under the caller's username.
 const AUTHORED_WRITE_TOOLS = new Set([
   "create_forum_thread",
@@ -401,8 +411,14 @@ function rpcResult(id: JsonRpcId, result: unknown) {
   return NextResponse.json({ jsonrpc: "2.0", id, result });
 }
 
+// Error code of each error response, read back by POST to label the call's
+// outcome in the analytics event without parsing the response body.
+const rpcErrorCodes = new WeakMap<Response, number>();
+
 function rpcError(id: JsonRpcId, code: number, message: string) {
-  return NextResponse.json({ jsonrpc: "2.0", id, error: { code, message } });
+  const res = NextResponse.json({ jsonrpc: "2.0", id, error: { code, message } });
+  rpcErrorCodes.set(res, code);
+  return res;
 }
 
 function textContent(data: unknown) {
@@ -703,9 +719,37 @@ export async function POST(request: Request) {
     RATE_LIMIT_WINDOW_SECONDS
   );
   if (!withinLimit) {
+    // Not recorded: an event per rejected request would let a flood write
+    // the rows this limit exists to bound.
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 
+  const call: CallInfo = { method: undefined, tool: undefined, clientInfoName: undefined, notification: false };
+  const res = await handleRpc(request, call);
+  if (!call.notification) {
+    const code = rpcErrorCodes.get(res);
+    const isToolCall = call.method === "tools/call";
+    const event: McpCallEvent = {
+      method: methodBucket(call.method),
+      tool: isToolCall ? (call.tool && TOOL_NAMES.has(call.tool) ? call.tool : "unknown") : null,
+      access: isToolCall ? (call.tool && WRITE_TOOLS.has(call.tool) ? "write" : "read") : null,
+      outcome: code === undefined ? "ok" : code === RATE_LIMITED_ERROR ? "rate_limited" : "error",
+      clientFamily: clientFamily(call.clientInfoName, request.headers.get("user-agent")),
+      sessionId: dailySessionId(ip),
+    };
+    recordMcpCall(event);
+  }
+  return res;
+}
+
+interface CallInfo {
+  method: unknown;
+  tool: string | undefined;
+  clientInfoName: unknown;
+  notification: boolean;
+}
+
+async function handleRpc(request: Request, call: CallInfo): Promise<Response> {
   let body: unknown;
   try {
     body = await request.json();
@@ -722,6 +766,7 @@ export async function POST(request: Request) {
     (typeof (body as { method?: unknown }).method === "string" &&
       (body as { method: string }).method.startsWith("notifications/"));
   if (isNotification) {
+    call.notification = true;
     return new NextResponse(null, { status: 202 });
   }
 
@@ -730,6 +775,13 @@ export async function POST(request: Request) {
     method?: string;
     params?: Record<string, unknown>;
   };
+  call.method = method;
+  if (method === "initialize") {
+    call.clientInfoName = (params?.clientInfo as { name?: unknown } | undefined)?.name;
+  }
+  if (method === "tools/call" && typeof params?.name === "string") {
+    call.tool = params.name;
+  }
 
   try {
     if (method === "initialize") {

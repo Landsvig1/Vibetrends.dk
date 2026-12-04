@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { calculateDelta, extractGrowthOpportunities, parseOwnerIds, classifyAccount, summarizeAccounts, itemPath, copyRateByPath, summarizeGscDates } from '../lib/analyticsDelta.mjs';
+import { calculateDelta, extractGrowthOpportunities, parseOwnerIds, classifyAccount, summarizeAccounts, itemPath, copyRateByPath, summarizeGscDates, summarizeMcpCalls } from '../lib/analyticsDelta.mjs';
 
 describe('summarizeGscDates', () => {
   const day = (date, clicks, impressions) => ({ keys: [date], clicks, impressions });
@@ -186,5 +186,41 @@ describe('copyRateByPath', () => {
       { path: '/cli/aula-api-klient', visitors: 25, copySessions: 2, rate: 8 },
       { path: '/mcp/only-copied', visitors: 0, copySessions: 1, rate: null },
     ]);
+  });
+});
+
+describe('summarizeMcpCalls', () => {
+  const rows = [
+    { item_type: 'initialize', item_slug: null, path: null, host_slug: 'claude-code', snippet: 'ok', calls: '4' },
+    { item_type: 'tools/list', item_slug: null, path: null, host_slug: 'claude-code', snippet: 'ok', calls: '3' },
+    { item_type: 'tools/call', item_slug: 'search_skills', path: 'read', host_slug: 'python-httpx', snippet: 'ok', calls: '5' },
+    { item_type: 'tools/call', item_slug: 'upvote_skill', path: 'write', host_slug: 'claude-code', snippet: 'rate_limited', calls: '2' },
+    { item_type: 'tools/call', item_slug: 'search_skills', path: 'read', host_slug: null, snippet: 'error', calls: '1' },
+  ];
+
+  it('counts by method, tool, access, client and outcome', () => {
+    const s = summarizeMcpCalls(rows, '6');
+    expect(s.total).toBe(15);
+    expect(s.dailySessions).toBe(6);
+    expect(s.byMethod).toEqual([
+      { name: 'tools/call', calls: 8 },
+      { name: 'initialize', calls: 4 },
+      { name: 'tools/list', calls: 3 },
+    ]);
+    expect(s.byTool).toEqual([
+      { name: 'search_skills', calls: 6 },
+      { name: 'upvote_skill', calls: 2 },
+    ]);
+    expect(s.byAccess).toEqual([
+      { name: 'read', calls: 6 },
+      { name: 'write', calls: 2 },
+    ]);
+    expect(s.byClient[0]).toEqual({ name: 'claude-code', calls: 9 });
+    expect(s.byClient).toContainEqual({ name: 'none', calls: 1 });
+    expect(s.byOutcome).toContainEqual({ name: 'rate_limited', calls: 2 });
+  });
+
+  it('handles no events', () => {
+    expect(summarizeMcpCalls([], null)).toMatchObject({ total: 0, dailySessions: 0, byMethod: [], byTool: [] });
   });
 });

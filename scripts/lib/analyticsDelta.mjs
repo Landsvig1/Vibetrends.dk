@@ -152,3 +152,34 @@ export function extractGrowthOpportunities(gscQueries = []) {
     })
     .sort((a, b) => b.impressions - a.impressions);
 }
+
+function tallyBy(rows, key) {
+  const m = new Map();
+  for (const r of rows) {
+    const k = r[key] ?? 'none';
+    m.set(k, (m.get(k) || 0) + Number(r.calls));
+  }
+  return [...m.entries()]
+    .map(([name, calls]) => ({ name, calls }))
+    .sort((a, b) => b.calls - a.calls || String(a.name).localeCompare(String(b.name)));
+}
+
+/**
+ * Roll up grouped mcp_call rows (one per item_type, item_slug, path,
+ * host_slug, snippet combination with a `calls` count) into the report's
+ * "MCP calls" section. Column mapping: see src/lib/mcpCallEvents.ts.
+ * `dailySessions` is the sum over days of distinct session ids, since the
+ * session id rotates daily.
+ */
+export function summarizeMcpCalls(rows, dailySessions) {
+  const toolRows = rows.filter((r) => r.item_type === 'tools/call');
+  return {
+    total: rows.reduce((n, r) => n + Number(r.calls), 0),
+    dailySessions: Number(dailySessions || 0),
+    byMethod: tallyBy(rows, 'item_type'),
+    byTool: tallyBy(toolRows, 'item_slug'),
+    byAccess: tallyBy(toolRows, 'path'),
+    byClient: tallyBy(rows, 'host_slug'),
+    byOutcome: tallyBy(rows, 'snippet'),
+  };
+}
