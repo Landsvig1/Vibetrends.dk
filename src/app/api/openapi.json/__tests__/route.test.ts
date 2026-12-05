@@ -29,6 +29,11 @@ describe("GET /api/openapi.json", () => {
     expect(body.info.title).toBeTruthy();
   });
 
+  it("credits the site creator in info.contact", async () => {
+    const body = await (await GET()).json();
+    expect(body.info.contact).toEqual({ name: "Kasper Landsvig", url: "https://landsvig.com" });
+  });
+
   it("returns pre-serialized string in under 5ms to eliminate JSON-serialization CPU overhead", async () => {
     // Warm up
     await GET();

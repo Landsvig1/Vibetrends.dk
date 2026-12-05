@@ -7,14 +7,23 @@
       "name": "vibetrends.dk",
       "url": "https://vibetrends.dk",
       "description": "Danish AI Developer Hub & Community",
-      "publisher": { "@id": "https://vibetrends.dk/#organization" }
+      "publisher": { "@id": "https://vibetrends.dk/#organization" },
+      "creator": { "@id": "https://vibetrends.dk/#creator" }
     },
     {
       "@type": "Organization",
       "@id": "https://vibetrends.dk/#organization",
       "name": "VibeTrends Community",
       "logo": "https://vibetrends.dk/icon.svg",
-      "sameAs": ["https://github.com/Landsvig1/Vibetrends.dk"]
+      "sameAs": ["https://github.com/Landsvig1/Vibetrends.dk"],
+      "founder": { "@id": "https://vibetrends.dk/#creator" }
+    },
+    {
+      "@type": "Person",
+      "@id": "https://vibetrends.dk/#creator",
+      "name": "Kasper Landsvig",
+      "url": "https://landsvig.com",
+      "sameAs": ["https://github.com/Landsvig1"]
     },
     {
       "@type": "DataFeed",
