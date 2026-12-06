@@ -77,13 +77,17 @@ and Terms. Forum and Blog are live by URL but hidden from the header, footer and
 About page (owner decision, 2026-11-23): the blog until its first post, the
 forum until it has been seeded (`FORUM_HIDDEN` in `src/lib/hubContent.ts`). The old Agents section was retired (it duplicated `/cli`), and
 `/agents` now 308s to `/cli`, `/agents/:id` to `/cli/:id` or `/mcp/:id`.
+The market feed is also published as RSS at `/feed.xml` (Danish by default,
+`?lang=en` for English), linked from the page head and the footer.
 
 **Terminology — use these exact names:**
 
 - The showcase section is **Vibes** and lives at `/vibes`. (README still calls it
   "Showcase" at `/showcase`; the route is `/vibes` — the README is stale.)
-- **Skills** taxonomy is owned solely by `src/lib/topics.ts`: Full-Stack,
-  Marketing, Webshop, Front-End, Back-End, Design, Agent workflows.
+- **Skills** taxonomy is owned solely by `src/lib/skillCategories.ts` (8
+  categories: `agent-methodology`, `frontend`, `backend-data`,
+  `fullstack-devops`, `design-ux`, `growth-content`, `compliance`,
+  `domain-data`).
 - The agent feed taxonomy is owned solely by `src/lib/feedTypes.ts` and splits
   into `CLI` (a tool an agent invokes → `/cli`), `MCP Server` (→ `/mcp`), and
   `Host` (a coding agent that is itself a connection target, e.g. Claude Code or
