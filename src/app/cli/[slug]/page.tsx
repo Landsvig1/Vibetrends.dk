@@ -13,7 +13,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
   return entityMetadata({
     title: agent.name,
-    suffix: " - CLIs",
+    suffix: " - CLI-tool",
     description: agent.description,
     path: `/cli/${slug}`,
     lang: 'da',
