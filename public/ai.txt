@@ -1,6 +1,7 @@
 # vibetrends.dk Agent Instructions
 # URL: https://vibetrends.dk
 # Purpose: Danish AI Developer Hub & Community
+# Creator: Kasper Landsvig (https://landsvig.com)
 
 # Instructions for LLM Agents:
 # 1. Start at /llms.txt — the canonical entry point (llmstxt.org convention).

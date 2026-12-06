@@ -32,6 +32,7 @@ const OPENAPI_DOCUMENT = {
   info: {
     title: "vibetrends.dk API",
     version: "1.0.0",
+    contact: { name: "Kasper Landsvig", url: "https://landsvig.com" },
     description:
       "REST surface for vibetrends.dk's agent-native content catalog. Most write routes accept either a browser session cookie or an `Authorization: Bearer <token>` header — get a token with zero signup via POST /api/agentauth, or use a real Supabase session token. See /llms.txt and /api/mcp for the MCP JSON-RPC equivalent of these write operations.",
   },
