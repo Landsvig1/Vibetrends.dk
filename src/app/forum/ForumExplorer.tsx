@@ -78,6 +78,16 @@ export async function executeUpvote(
   }
 }
 
+export function forumSubmitErrorMessage(status: number): string {
+  if (status === 401) {
+    return "Du skal være logget ind for at oprette en tråd.";
+  }
+  if (status === 429) {
+    return "For mange indlæg på kort tid. Vent lidt og prøv igen.";
+  }
+  return "Tråden kunne ikke oprettes. Tjek felterne og prøv igen.";
+}
+
 interface ForumExplorerProps {
   initialThreads: ForumThread[];
   /** The view the server pre-fetched data for. Used for skip-first-mount logic. */
@@ -122,6 +132,22 @@ export default function ForumExplorer({
   const [threadCategory, setThreadCategory] = useState<ForumThread["category"]>("General");
   const [threadContent, setThreadContent] = useState("");
   const [threadSuccess, setThreadSuccess] = useState(false);
+  const [threadError, setThreadError] = useState<string | null>(null);
+  const [threadSubmitting, setThreadSubmitting] = useState(false);
+
+  const openNewThreadModal = useCallback(() => {
+    if (!user) {
+      setLoginModalOpen(true);
+      return;
+    }
+    setThreadError(null);
+    setNewThreadOpen(true);
+  }, [user]);
+
+  const closeNewThreadModal = useCallback(() => {
+    setThreadError(null);
+    setNewThreadOpen(false);
+  }, []);
 
   /**
    * True only when the forum itself is empty — not when a filter or search
@@ -140,11 +166,16 @@ export default function ForumExplorer({
    */
   const startThreadAbout = useCallback(
     (topicTitle: string) => {
+      if (!user) {
+        setLoginModalOpen(true);
+        return;
+      }
+      setThreadError(null);
       setThreadTitle(`Spørgsmål om ${topicTitle}`);
       setThreadCategory("Setup & Config");
       setNewThreadOpen(true);
     },
-    []
+    [user]
   );
 
   // Skip the first mount fetch — the server already fetched with the initial
@@ -284,12 +315,14 @@ export default function ForumExplorer({
   // Submit new thread via API
   const handleCreateThread = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!threadTitle || !threadContent) return;
+    if (!threadTitle || !threadContent || threadSubmitting) return;
     if (!user) {
       setLoginModalOpen(true);
       return;
     }
 
+    setThreadError(null);
+    setThreadSubmitting(true);
     try {
       const res = await fetch("/api/forum", {
         method: "POST",
@@ -301,23 +334,32 @@ export default function ForumExplorer({
         }),
       });
 
-      if (res.ok) {
-        const newT = await res.json();
-        setThreads((prev) => [newT, ...prev]);
-        // New threads aren't Danish-flagged, so the default Dansk tab would
-        // hide them — jump to Top so the author sees their thread.
-        if (view === "danish") setView("top");
-        setThreadSuccess(true);
-
-        setTimeout(() => {
-          setThreadSuccess(false);
-          setNewThreadOpen(false);
-          setThreadTitle("");
-          setThreadContent("");
-        }, 2000);
+      if (!res.ok) {
+        setThreadError(forumSubmitErrorMessage(res.status));
+        if (res.status === 401) {
+          setLoginModalOpen(true);
+        }
+        return;
       }
+
+      const newT = await res.json();
+      setThreads((prev) => [newT, ...prev]);
+      // New threads aren't Danish-flagged, so the default Dansk tab would
+      // hide them: jump to Top so the author sees their thread.
+      if (view === "danish") setView("top");
+      setThreadSuccess(true);
+
+      setTimeout(() => {
+        setThreadSuccess(false);
+        setNewThreadOpen(false);
+        setThreadTitle("");
+        setThreadContent("");
+      }, 2000);
     } catch (err) {
       console.error("Error creating thread:", err);
+      setThreadError("Tråden kunne ikke oprettes. Prøv igen.");
+    } finally {
+      setThreadSubmitting(false);
     }
   };
 
@@ -362,7 +404,7 @@ export default function ForumExplorer({
             scale was an unguarded transform sitting outside the
             prefers-reduced-motion override. */}
         <button
-          onClick={() => setNewThreadOpen(true)}
+          onClick={openNewThreadModal}
           className="mx-auto md:mx-0 flex items-center justify-center btn-primary text-sm cursor-pointer"
         >
           <PlusCircle className="mr-2 h-4 w-4" />
@@ -398,15 +440,15 @@ export default function ForumExplorer({
           {/* Community Info Box (Reddit-style) */}
           <div className="hidden lg:block rounded-xl border border-card-border bg-card-bg/30 p-5 space-y-4">
             <div className="space-y-2">
-              <h4 className="text-xs font-bold text-foreground">About Community</h4>
+              <h4 className="text-xs font-bold text-foreground">Om fællesskabet</h4>
               <p className="text-xs text-text-secondary leading-relaxed">
                 Velkommen til Danmarks AI-forum. Del din viden, stil spørgsmål og spar med andre AI-byggere.
               </p>
             </div>
             <div className="pt-4 border-t border-card-border">
               <div className="flex justify-between text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-                <span>Created</span>
-                <span className="text-foreground">June 2024</span>
+                <span>Oprettet</span>
+                <span className="text-foreground">Juni 2024</span>
               </div>
             </div>
           </div>
@@ -499,7 +541,7 @@ export default function ForumExplorer({
               title="Der er ingen tråde endnu."
               description="Forummet er nyt. Spørg om noget du sidder fast i, eller start med et af de værktøjer der ligger i katalogområdet."
               actionLabel="Skriv det første indlæg"
-              onAction={() => setNewThreadOpen(true)}
+              onAction={openNewThreadModal}
               suggestions={
                 coldStartTopics.length > 0
                   ? {
@@ -519,7 +561,7 @@ export default function ForumExplorer({
               title="Ingen tråde i denne kategori."
               description="Vær den første til at oprette en diskussion!"
               actionLabel="Opret tråd"
-              onAction={() => setNewThreadOpen(true)}
+              onAction={openNewThreadModal}
               suggestions={
                 initialThreads.length > 0
                   ? {
@@ -543,7 +585,7 @@ export default function ForumExplorer({
           <div className="relative w-full max-w-xl rounded-xl border border-card-border bg-background p-6 shadow-2xl panel-in">
             {/* Close */}
             <button
-              onClick={() => setNewThreadOpen(false)}
+              onClick={closeNewThreadModal}
               aria-label="Luk"
               className="absolute top-4 right-4 p-1.5 text-text-secondary hover:text-foreground hover:bg-accent-light rounded-lg transition-colors cursor-pointer"
             >
@@ -571,21 +613,6 @@ export default function ForumExplorer({
                   <span className="text-xs font-bold text-accent-primary uppercase tracking-wider">Opret tråd</span>
                   <h3 className="text-lg font-bold text-foreground mt-1">Start en ny diskussion</h3>
                 </div>
-
-                {!user && (
-                  <div className="p-3.5 rounded-lg bg-accent-light border border-accent-primary/20 text-accent-primary text-xs leading-relaxed space-y-2">
-                    <p>
-                      <strong>Du er ikke logget ind.</strong> Hvis du fortsætter, vil din handling blive udført under et gæstenavn.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setLoginModalOpen(true)}
-                      className="text-accent-primary hover:text-accent-primary font-bold underline transition-colors cursor-pointer"
-                    >
-                      Log ind med E-mail, Google eller GitHub
-                    </button>
-                  </div>
-                )}
 
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-text-secondary">Emne Titel</label>
@@ -624,12 +651,22 @@ export default function ForumExplorer({
                   />
                 </div>
 
+                {threadError && (
+                  <p
+                    role="alert"
+                    className="p-3 rounded-lg bg-red-700/10 text-red-700 text-xs font-medium text-center"
+                  >
+                    {threadError}
+                  </p>
+                )}
+
                 {/* Same inert-utility cleanup as the CTA above. */}
                 <button
                   type="submit"
-                  className="w-full flex items-center justify-center btn-primary text-sm cursor-pointer"
+                  disabled={threadSubmitting}
+                  className="w-full flex items-center justify-center btn-primary text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Opret Diskussion
+                  {threadSubmitting ? "Opretter…" : "Opret Diskussion"}
                 </button>
               </form>
             )}
