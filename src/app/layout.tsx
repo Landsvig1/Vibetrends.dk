@@ -31,6 +31,9 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://vibetrends.dk"),
   alternates: {
     canonical: "/",
+    types: {
+      "application/rss+xml": [{ url: "/feed.xml", title: "Vibetrends.dk" }],
+    },
   },
   openGraph: {
     title: "vibetrends.dk: AI-tools til dig og dine agenter",
