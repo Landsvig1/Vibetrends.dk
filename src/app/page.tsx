@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { ArrowRight, Cpu, Layers, Briefcase } from "lucide-react";
+import { ArrowRight, Cpu, Layers, Briefcase, Flame } from "lucide-react";
 import { ProjectCard } from "./components/ProjectCard";
 import { SkillCard } from "./components/SkillCard";
 import { AgentCard } from "./components/AgentCard";
-import { getTopProjects, getTopSkills, getTopAgents, getTopMcpServers } from "@/lib/db";
+import { getTopProjects, getTopSkills, getSkills, getTopAgents, getTopMcpServers } from "@/lib/db";
 
 export default function Home() {
   return (
@@ -26,12 +26,15 @@ async function HomeContent() {
   // had to filter the spotlighted items back out to avoid rendering the same
   // card twice. If an editorial pick is wanted again, it belongs in a column
   // on the row, not in JSX.
-  const [projects, skills, [topCli], [topMcp]] = await Promise.all([
+  const [projects, skills, hotSkillsAll, [topCli], [topMcp]] = await Promise.all([
     getTopProjects(3, 'da'),
     getTopSkills(3, 'da'),
+    getSkills(undefined, undefined, 'da', 'hot'),
     getTopAgents(1, 'da'),
     getTopMcpServers(1, 'da'),
   ]);
+
+  const hotSkills = hotSkillsAll.slice(0, 3);
 
   const agentTools = [
     topCli && { agent: topCli, base: "/cli", testId: "cli-card" as const },
@@ -92,6 +95,29 @@ async function HomeContent() {
                 project={project}
                 isPriority={i === 0}
                 demoLabel="Se live"
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {hotSkills.length > 0 && (
+        <section className="space-y-4">
+          <SectionHeading
+            icon={<Flame className="mr-2 h-5 w-5 text-accent-primary" aria-hidden="true" />}
+            href="/skills?view=hot"
+            linkLabel="Se hele listen"
+          >
+            Hotteste globalt
+          </SectionHeading>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {hotSkills.map((skill) => (
+              <SkillCard
+                key={skill.id}
+                skill={skill}
+                githubLabel="Se på GitHub"
+                connectLabel="Forbind"
               />
             ))}
           </div>
