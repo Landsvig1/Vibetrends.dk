@@ -13,7 +13,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
   return entityMetadata({
     title: agent.name,
-    suffix: " - MCP Server Registry",
+    suffix: " - MCP-server",
     description: agent.description,
     path: `/mcp/${slug}`,
     lang: 'da',

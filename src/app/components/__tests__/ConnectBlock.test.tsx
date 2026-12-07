@@ -1,14 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { trackConnectCopy } from "../ConnectBlock";
+import { trackConnectCopy, trackConnectView } from "../ConnectBlock";
 
 // Mock @vercel/analytics track
 vi.mock("@vercel/analytics", () => ({
   track: vi.fn(),
 }));
 
+vi.mock("@/lib/analyticsEvents", () => ({
+  recordAnalyticsEvent: vi.fn(),
+}));
+
 import { track } from "@vercel/analytics";
+import { recordAnalyticsEvent } from "@/lib/analyticsEvents";
 
 const trackMock = vi.mocked(track);
+const recordMock = vi.mocked(recordAnalyticsEvent);
 
 describe("ConnectBlock — adoption event tracking", () => {
   beforeEach(() => {
@@ -133,5 +139,49 @@ describe("ConnectBlock — adoption event tracking", () => {
         "install",
       );
     }).not.toThrow();
+  });
+});
+
+describe("ConnectBlock: connect_view tracking", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("fires connect_view to Vercel and the first-party endpoint", () => {
+    trackConnectView(
+      { slug: "aula-mcp", name: "aula-mcp" },
+      "mcp-servers",
+    );
+
+    expect(trackMock).toHaveBeenCalledWith("connect_view", {
+      item_slug: "aula-mcp",
+      item_type: "mcp",
+      host_slug: "universal",
+    });
+    expect(recordMock).toHaveBeenCalledWith("connect_view", {
+      itemType: "mcp",
+      itemSlug: "aula-mcp",
+      hostSlug: "universal",
+    });
+  });
+
+  it("falls back to the first host for CLI items and slugifies a missing slug", () => {
+    trackConnectView({ name: "Aula API Klient" }, "cli");
+
+    expect(recordMock).toHaveBeenCalledWith(
+      "connect_view",
+      expect.objectContaining({ itemType: "cli", itemSlug: "aula-api-klient" }),
+    );
+  });
+
+  it("still records the first-party event when track() throws", () => {
+    trackMock.mockImplementationOnce(() => {
+      throw new Error("Vercel analytics offline");
+    });
+
+    expect(() =>
+      trackConnectView({ slug: "x", name: "x" }, "skills"),
+    ).not.toThrow();
+    expect(recordMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, CheckCircle, Terminal, Cpu } from "lucide-react";
 import { track } from "@vercel/analytics";
 import { HOSTS, type FeedTypeSlug } from "@/lib/feedTypes";
@@ -8,15 +8,48 @@ import { buildConnectRecipe, type ConnectItem } from "@/lib/connect";
 import { slugify } from "@/lib/slug";
 import { recordAnalyticsEvent } from "@/lib/analyticsEvents";
 
+function resolveConnectMeta(
+  item: ConnectItem,
+  feedType: FeedTypeSlug,
+  hostSlug?: string,
+) {
+  const itemType = feedType === "skills" ? "skill" : feedType === "mcp-servers" ? "mcp" : "cli";
+  const itemSlug = item.slug || slugify(item.name);
+  const resolvedHost = hostSlug ?? (feedType === "skills" || feedType === "mcp-servers" ? "universal" : HOSTS[0].slug);
+  return { itemType, itemSlug, resolvedHost };
+}
+
+export function trackConnectView(
+  item: ConnectItem,
+  feedType: FeedTypeSlug,
+  hostSlug?: string,
+) {
+  const { itemType, itemSlug, resolvedHost } = resolveConnectMeta(item, feedType, hostSlug);
+
+  try {
+    track("connect_view", {
+      item_slug: itemSlug,
+      item_type: itemType,
+      host_slug: resolvedHost,
+    });
+  } catch {
+    // Analytics failure should never break rendering
+  }
+
+  recordAnalyticsEvent("connect_view", {
+    itemType,
+    itemSlug,
+    hostSlug: resolvedHost,
+  });
+}
+
 export function trackConnectCopy(
   item: ConnectItem,
   feedType: FeedTypeSlug,
   snippet: "install" | "command" | "config",
   hostSlug?: string,
 ) {
-  const itemType = feedType === "skills" ? "skill" : feedType === "mcp-servers" ? "mcp" : "cli";
-  const itemSlug = item.slug || slugify(item.name);
-  const resolvedHost = hostSlug ?? (feedType === "skills" || feedType === "mcp-servers" ? "universal" : HOSTS[0].slug);
+  const { itemType, itemSlug, resolvedHost } = resolveConnectMeta(item, feedType, hostSlug);
 
   try {
     track("copy_install", {
@@ -53,6 +86,40 @@ export default function ConnectBlock({
 }) {
   const [host, setHost] = useState<string>(HOSTS[0].slug);
   const [copied, setCopied] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const viewedKeyRef = useRef<string | null>(null);
+
+  const itemSlug = item.slug || slugify(item.name);
+
+  useEffect(() => {
+    const viewKey = `${feedType}:${itemSlug}`;
+    if (viewedKeyRef.current === viewKey) return;
+
+    const recordOnce = () => {
+      if (viewedKeyRef.current === viewKey) return;
+      viewedKeyRef.current = viewKey;
+      trackConnectView(item, feedType);
+    };
+
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      recordOnce();
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          recordOnce();
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.2 },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [feedType, item, itemSlug]);
 
   const recipe = buildConnectRecipe(feedType, item, host, lang);
 
@@ -71,6 +138,7 @@ export default function ConnectBlock({
 
     return (
       <div
+        ref={containerRef}
         data-testid="connect-block"
         className="p-6 rounded-2xl glass-panel border border-card-border space-y-4 shadow-xl relative"
       >
@@ -125,6 +193,7 @@ export default function ConnectBlock({
 
     return (
       <div
+        ref={containerRef}
         data-testid="connect-block"
         className="p-6 rounded-2xl glass-panel border border-card-border space-y-4 shadow-xl relative"
       >
@@ -201,6 +270,7 @@ export default function ConnectBlock({
 
   return (
     <div
+      ref={containerRef}
       data-testid="connect-block"
       className="p-6 rounded-2xl glass-panel border border-card-border space-y-5 shadow-xl"
     >

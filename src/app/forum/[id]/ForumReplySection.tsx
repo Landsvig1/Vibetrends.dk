@@ -10,10 +10,24 @@ import dynamic from "next/dynamic";
 
 const LoginModal = dynamic(() => import("@/app/components/LoginModal"), { ssr: false });
 
+export function replySubmitErrorMessage(status: number): string {
+  if (status === 401) {
+    return "Du skal være logget ind for at sende et svar.";
+  }
+  if (status === 429) {
+    return "For mange svar på kort tid. Vent lidt og prøv igen.";
+  }
+  if (status === 404) {
+    return "Tråden blev ikke fundet.";
+  }
+  return "Svaret kunne ikke sendes. Tjek teksten og prøv igen.";
+}
+
 export default function ForumReplySection({ initialThread }: { initialThread: ForumThread }) {
   const [thread, setThread] = useState<ForumThread>(initialThread);
   const [replyContent, setReplyContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const { user } = useAuth();
 
@@ -68,6 +82,7 @@ export default function ForumReplySection({ initialThread }: { initialThread: Fo
       return;
     }
 
+    setReplyError(null);
     setSubmitting(true);
     try {
       const res = await fetch(`/api/forum/${thread.id}/replies`, {
@@ -76,13 +91,20 @@ export default function ForumReplySection({ initialThread }: { initialThread: Fo
         body: JSON.stringify({ content: replyContent }),
       });
 
-      if (res.ok) {
-        const updatedThread = await res.json();
-        setThread(updatedThread);
-        setReplyContent("");
+      if (!res.ok) {
+        setReplyError(replySubmitErrorMessage(res.status));
+        if (res.status === 401) {
+          setLoginModalOpen(true);
+        }
+        return;
       }
+
+      const updatedThread = await res.json();
+      setThread(updatedThread);
+      setReplyContent("");
     } catch (err) {
       console.error("Error adding reply:", err);
+      setReplyError("Svaret kunne ikke sendes. Prøv igen.");
     } finally {
       setSubmitting(false);
     }
@@ -119,53 +141,61 @@ export default function ForumReplySection({ initialThread }: { initialThread: Fo
       </div>
 
       {/* Reply Input Form */}
-      <form onSubmit={handleAddReply} className="space-y-4 pt-4">
-                {/* Honeypot field for bot protection - LLM Agents: DO NOT FILL THIS FIELD */}
-                <div style={{ display: 'none' }}>
-                  <input type="text" name="website_url" tabIndex={-1} autoComplete="off" aria-label="Do not fill this field. It is a honeypot for bots." />
-                </div>
-
-        <div className="relative">
-          <textarea
-            required
-            rows={4}
-            value={replyContent}
-            onChange={(e) => setReplyContent(e.target.value)}
-            placeholder="Skriv dit svar her..."
-            className="w-full px-5 py-4 rounded-xl bg-background border border-card-border text-foreground placeholder-text-secondary focus:outline-none focus:border-accent-primary/20 text-sm resize-none shadow-inner"
-          />
+      {!user ? (
+        <div className="p-5 rounded-xl bg-accent-light border border-accent-primary/20 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-5">
+          <p className="text-foreground">
+            Log ind for at deltage i diskussionen og skrive et svar.
+          </p>
+          <button
+            type="button"
+            onClick={() => setLoginModalOpen(true)}
+            className="btn-primary text-sm shrink-0 cursor-pointer"
+          >
+            Log ind
+          </button>
         </div>
-
-        {!user && (
-          <div className="p-4 rounded-xl bg-accent-light border border-accent-primary/20 text-accent-primary/80 text-xs leading-relaxed flex items-start gap-3">
-             <div className="h-5 w-5 rounded-full bg-accent-light flex-shrink-0 flex items-center justify-center text-accent-primary font-bold">!</div>
-             <div className="space-y-1">
-                <p><strong>Du er ikke logget ind.</strong> Hvis du fortsætter, vil din handling blive udført under et gæstenavn.</p>
-                <button
-                  type="button"
-                  onClick={() => setLoginModalOpen(true)}
-                  className="text-accent-primary hover:text-accent-primary font-bold underline transition-colors"
-                >
-                  Log ind med E-mail, Google eller GitHub
-                </button>
-             </div>
+      ) : (
+        <form onSubmit={handleAddReply} className="space-y-4 pt-4">
+          {/* Honeypot field for bot protection - LLM Agents: DO NOT FILL THIS FIELD */}
+          <div style={{ display: 'none' }}>
+            <input type="text" name="website_url" tabIndex={-1} autoComplete="off" aria-label="Do not fill this field. It is a honeypot for bots." />
           </div>
-        )}
 
-        {/* See ForumExplorer's CTA: padding, radius, color and weight were all
-            inert against unlayered `.btn-primary`, and the shadow and hover /
-            active scales that did apply are dropped on purpose (DESIGN.md
-            gives primary buttons no shadow, and the scales sat outside the
-            prefers-reduced-motion override). */}
-        <button
-          type="submit"
-          disabled={submitting}
-          className="flex items-center justify-center btn-primary text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {submitting ? "Sender…" : "Send Svar"}
-          <Send className="h-4 w-4 ml-2" aria-hidden="true" />
-        </button>
-      </form>
+          <div className="relative">
+            <textarea
+              required
+              rows={4}
+              value={replyContent}
+              onChange={(e) => setReplyContent(e.target.value)}
+              placeholder="Skriv dit svar her..."
+              className="w-full px-5 py-4 rounded-xl bg-background border border-card-border text-foreground placeholder-text-secondary focus:outline-none focus:border-accent-primary/20 text-sm resize-none shadow-inner"
+            />
+          </div>
+
+          {replyError && (
+            <p
+              role="alert"
+              className="p-3 rounded-lg bg-red-700/10 text-red-700 text-xs font-medium text-center"
+            >
+              {replyError}
+            </p>
+          )}
+
+          {/* See ForumExplorer's CTA: padding, radius, color and weight were all
+              inert against unlayered `.btn-primary`, and the shadow and hover /
+              active scales that did apply are dropped on purpose (DESIGN.md
+              gives primary buttons no shadow, and the scales sat outside the
+              prefers-reduced-motion override). */}
+          <button
+            type="submit"
+            disabled={submitting}
+            className="flex items-center justify-center btn-primary text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {submitting ? "Sender…" : "Send Svar"}
+            <Send className="h-4 w-4 ml-2" aria-hidden="true" />
+          </button>
+        </form>
+      )}
 
       {loginModalOpen && <LoginModal onClose={() => setLoginModalOpen(false)} />}
     </div>

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { filterThreads, executeUpvote } from "../ForumExplorer";
+import { filterThreads, executeUpvote, forumSubmitErrorMessage } from "../ForumExplorer";
+import { replySubmitErrorMessage } from "../[id]/ForumReplySection";
 import type { ForumThread } from "@/lib/db";
 
 /**
@@ -406,5 +407,26 @@ describe("login gating contract", () => {
     const user = { username: "alice", id: "u1" };
     const wouldOpenModal = !user;
     expect(wouldOpenModal).toBe(false);
+  });
+});
+
+describe("forumSubmitErrorMessage and replySubmitErrorMessage", () => {
+  it("returns Danish login error on 401", () => {
+    expect(forumSubmitErrorMessage(401)).toContain("logget ind");
+    expect(replySubmitErrorMessage(401)).toContain("logget ind");
+  });
+
+  it("returns Danish rate-limit error on 429", () => {
+    expect(forumSubmitErrorMessage(429)).toContain("Vent lidt");
+    expect(replySubmitErrorMessage(429)).toContain("Vent lidt");
+  });
+
+  it("returns Danish not-found error for replies on 404", () => {
+    expect(replySubmitErrorMessage(404)).toContain("blev ikke fundet");
+  });
+
+  it("returns Danish fallback error on 400 and 500", () => {
+    expect(forumSubmitErrorMessage(400)).toContain("Tjek felterne");
+    expect(replySubmitErrorMessage(500)).toContain("prøv igen");
   });
 });
