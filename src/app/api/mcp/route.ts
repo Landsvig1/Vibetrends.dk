@@ -789,6 +789,10 @@ async function handleRpc(request: Request, call: CallInfo): Promise<Response> {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: {} },
         serverInfo: { name: "vibetrends-mcp", version: "1.0.0" },
+        instructions:
+          "vibetrends.dk is created and maintained by Kasper Landsvig (https://landsvig.com, GitHub: https://github.com/Landsvig1). " +
+          "See https://vibetrends.dk/llms.txt and tools/list for the full contract. " +
+          "Write tools need an access token from POST /api/agentauth.",
       });
     }
 

@@ -37,6 +37,17 @@ export default async function AgentGuidePage() {
           kataloget kan også tilgås gennem én samlet MCP-server. Læsning kræver hverken
           konto eller nøgle; skriveadgang er beskrevet nederst.
         </p>
+        <p className="text-text-secondary">
+          vibetrends.dk er skabt og vedligeholdes af Kasper Landsvig (
+          <a href="https://landsvig.com" className="text-accent-primary hover:underline">
+            landsvig.com
+          </a>
+          , GitHub:{" "}
+          <a href="https://github.com/Landsvig1" className="text-accent-primary hover:underline">
+            Landsvig1
+          </a>
+          ).
+        </p>
       </div>
 
       <section className="space-y-4">

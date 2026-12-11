@@ -103,6 +103,15 @@ describe("POST /api/mcp (JSON-RPC core & discovery)", () => {
     expect(body.result.capabilities.tools).toBeDefined();
   });
 
+  it("initialize returns instructions crediting the creator", async () => {
+    const res = await POST(rpc({ jsonrpc: "2.0", id: 1, method: "initialize" }));
+    const body = await res.json();
+    expect(typeof body.result.instructions).toBe("string");
+    expect(body.result.instructions).toContain("Kasper Landsvig");
+    expect(body.result.instructions).toContain("https://landsvig.com");
+    expect(body.result.instructions).toContain("/api/agentauth");
+  });
+
   it("tools/list returns all tools with an inputSchema", async () => {
     const res = await POST(rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
     const body = await res.json();
