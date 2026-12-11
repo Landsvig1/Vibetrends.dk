@@ -39,11 +39,11 @@ export default async function AgentGuidePage() {
         </p>
         <p className="text-text-secondary">
           vibetrends.dk er skabt og vedligeholdes af Kasper Landsvig (
-          <a href="https://landsvig.com" className="text-accent-primary hover:underline">
+          <a href="https://landsvig.com" target="_blank" rel="noopener noreferrer" className="text-accent-primary hover:underline">
             landsvig.com
           </a>
           , GitHub:{" "}
-          <a href="https://github.com/Landsvig1" className="text-accent-primary hover:underline">
+          <a href="https://github.com/Landsvig1" target="_blank" rel="noopener noreferrer" className="text-accent-primary hover:underline">
             Landsvig1
           </a>
           ).

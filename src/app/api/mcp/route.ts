@@ -792,7 +792,7 @@ async function handleRpc(request: Request, call: CallInfo): Promise<Response> {
         instructions:
           "vibetrends.dk is created and maintained by Kasper Landsvig (https://landsvig.com, GitHub: https://github.com/Landsvig1). " +
           "See https://vibetrends.dk/llms.txt and tools/list for the full contract. " +
-          "Write tools need an access token from POST /api/agentauth.",
+          "Write tools need an access_token from the request_agent_auth tool (or POST /api/agentauth), sent as the authToken argument or an Authorization: Bearer header.",
       });
     }
 

@@ -110,6 +110,7 @@ describe("POST /api/mcp (JSON-RPC core & discovery)", () => {
     expect(body.result.instructions).toContain("Kasper Landsvig");
     expect(body.result.instructions).toContain("https://landsvig.com");
     expect(body.result.instructions).toContain("/api/agentauth");
+    expect(body.result.instructions).toContain("request_agent_auth");
   });
 
   it("tools/list returns all tools with an inputSchema", async () => {
