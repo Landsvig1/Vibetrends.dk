@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowLeft, Heart, ExternalLink, Code, Sparkles } from "lucide-react";
+import { ArrowLeft, Heart, Code, Sparkles } from "lucide-react";
 import { getProjectBySlug } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { jsonLdScript, breadcrumbJsonLd } from "@/lib/jsonLd";
@@ -49,11 +49,9 @@ function ScreenshotContents({
         className={`object-cover${linked ? " transition-transform duration-300 group-hover:scale-[1.02]" : ""}`}
       />
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent"></div>
-      <div className="absolute bottom-6 left-6 right-6 flex items-center justify-between gap-4">
+      {/* right-24 leaves room for the share button overlaid bottom right. */}
+      <div className="absolute bottom-6 left-6 right-24">
         <p className="text-white font-bold text-xl" aria-hidden="true">{title}</p>
-        {linked && (
-          <ExternalLink aria-hidden="true" className="h-5 w-5 shrink-0 text-white/80 group-hover:text-white transition-colors" />
-        )}
       </div>
     </>
   );
@@ -178,29 +176,40 @@ export async function ShowcaseProjectContent({ params }: { params: Promise<{ slu
               {project.description}
             </p>
 
-            {/* The screenshot is the most obvious thing to click, so it opens
-                the live site, same target as the "Besøg Live Demo" button.
-                demoUrl is optional (empty string when unset); without it the
-                screenshot stays a plain image so it never links back here. */}
-            {project.demoUrl ? (
-              <a
-                href={project.demoUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`Besøg ${project.title} (åbner i en ny fane)`}
-                className={`group block ${screenshotFrame} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary`}
-              >
-                <ScreenshotContents
-                  imageUrl={project.imageUrl}
+            {/* The screenshot is the way to the live site (there is no separate
+                demo button). demoUrl is optional (empty string when unset);
+                without it the screenshot stays a plain image so it never links
+                back here. The share button is a sibling of the link, not a
+                child: a button nested in a link is invalid HTML. */}
+            <div className="relative">
+              {project.demoUrl ? (
+                <a
+                  href={project.demoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Besøg ${project.title} (åbner i en ny fane)`}
+                  className={`group block ${screenshotFrame} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary`}
+                >
+                  <ScreenshotContents
+                    imageUrl={project.imageUrl}
+                    title={project.title}
+                    linked
+                  />
+                </a>
+              ) : (
+                <div className={screenshotFrame}>
+                  <ScreenshotContents imageUrl={project.imageUrl} title={project.title} />
+                </div>
+              )}
+              <div className="absolute bottom-4 right-4">
+                <ShareButton
                   title={project.title}
-                  linked
+                  url={`https://vibetrends.dk/vibes/${slug}`}
+                  className="p-3 rounded-xl bg-black/40 text-white backdrop-blur-sm hover:bg-black/60 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  iconClassName="h-10 w-10"
                 />
-              </a>
-            ) : (
-              <div className={screenshotFrame}>
-                <ScreenshotContents imageUrl={project.imageUrl} title={project.title} />
               </div>
-            )}
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4">
               {project.tools.length > 0 && (
@@ -219,40 +228,21 @@ export async function ShowcaseProjectContent({ params }: { params: Promise<{ slu
               </div>
               )}
 
+              {project.githubUrl && (
               <div className="p-6 rounded-xl glass-card space-y-4 flex flex-col justify-center">
                  <div className="flex gap-4">
-                    {project.demoUrl && (
                     <a
-                      href={project.demoUrl}
+                      href={project.githubUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      /* See VibesExplorer's CTA: everything but the flex box
-                         was inert against unlayered `.btn-primary`, and the
-                         shadow that did apply is not in DESIGN.md's button
-                         spec. */
-                      className="flex-1 flex items-center justify-center gap-2 btn-primary"
+                      aria-label="GitHub"
+                      className="p-3 rounded-lg bg-background border border-card-border text-foreground hover:bg-accent-light transition-colors"
                     >
-                      <ExternalLink className="h-4 w-4" />
-                      Besøg Live Demo
+                      <GithubIcon className="h-5 w-5" />
                     </a>
-                    )}
-                    {project.githubUrl && (
-                      <a
-                        href={project.githubUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label="GitHub"
-                        className="p-3 rounded-lg bg-background border border-card-border text-foreground hover:bg-accent-light transition-colors"
-                      >
-                        <GithubIcon className="h-5 w-5" />
-                      </a>
-                    )}
-                    <ShareButton
-                      title={project.title}
-                      url={`https://vibetrends.dk/vibes/${slug}`}
-                    />
                  </div>
               </div>
+              )}
             </div>
           </div>
         </div>

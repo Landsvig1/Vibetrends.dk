@@ -29,8 +29,12 @@ vi.mock("next/image", () => ({
   },
 }));
 
+// A marker element, so the tests can see where the share button sits and how
+// large its icon is without rendering the client component.
 vi.mock("@/app/components/ShareButton", () => ({
-  default: () => null,
+  default: ({ iconClassName }: { iconClassName?: string }) => (
+    <span data-share-button="" data-icon-class={iconClassName ?? ""} />
+  ),
 }));
 
 import { getProjectBySlug } from "@/lib/db";
@@ -104,7 +108,31 @@ describe("vibe detail page", () => {
 
     expect(html).not.toContain('href=""');
     expect(html).not.toContain("Besøg Panoptik");
-    expect(html).not.toContain("Besøg Live Demo");
     expect(html).toContain('src="https://example.com/shot.png"');
+    // Sharing doesn't depend on a live site.
+    expect(html).toContain("data-share-button");
+  });
+
+  it("has no separate live demo button; the screenshot is the way there", async () => {
+    getProjectBySlugMock.mockResolvedValue(makeProject());
+    const html = await render();
+
+    expect(html).not.toContain("Besøg Live Demo");
+    expect(html.match(/href="https:\/\/panoptik\.example\.com"/g)).toHaveLength(1);
+  });
+
+  it("overlays one double-size share button on the screenshot, outside the link", async () => {
+    getProjectBySlugMock.mockResolvedValue(makeProject());
+    const html = await render();
+
+    expect(html.match(/data-share-button/g)).toHaveLength(1);
+    expect(html).toContain('data-icon-class="h-10 w-10"');
+
+    // A button nested in a link is invalid HTML: it must sit after the
+    // screenshot link closes, and before the content that follows it.
+    const linkEnd = html.indexOf("</a>", html.indexOf('aria-label="Besøg Panoptik'));
+    const shareAt = html.indexOf("data-share-button");
+    expect(linkEnd).toBeGreaterThan(-1);
+    expect(shareAt).toBeGreaterThan(linkEnd);
   });
 });
