@@ -49,10 +49,11 @@ function makeProject(overrides: Partial<{ demoUrl: string }> = {}) {
     title: "Panoptik",
     author: "someone",
     description: "A dashboard that watches everything.",
-    tools: [],
+    tools: ["Next.js"],
     prompts: [],
     upvotes: 3,
     demoUrl: "https://panoptik.example.com",
+    githubUrl: "https://github.com/example/panoptik",
     imageUrl: "https://example.com/shot.png",
     createdAt: "2026-01-01T00:00:00Z",
     isDanish: false,
@@ -134,5 +135,14 @@ describe("vibe detail page", () => {
     const shareAt = html.indexOf("data-share-button");
     expect(linkEnd).toBeGreaterThan(-1);
     expect(shareAt).toBeGreaterThan(linkEnd);
+  });
+
+  it("shows no tools card and no GitHub link under the screenshot", async () => {
+    getProjectBySlugMock.mockResolvedValue(makeProject());
+    const html = await render();
+
+    expect(html).not.toContain("Teknologier");
+    expect(html).not.toContain("Next.js");
+    expect(html).not.toContain("github.com/example/panoptik");
   });
 });
