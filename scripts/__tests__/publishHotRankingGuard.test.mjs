@@ -13,12 +13,15 @@ import { renderManifest } from "../scan-hot-skills.mjs";
 
 const RANKINGS = join(import.meta.dirname, "..", "..", "rankings", "skills-hot");
 
-function mockClient(approved) {
+function mockClient(approved, pending = []) {
   const calls = [];
   const query = vi.fn(async (sql, params = []) => {
     calls.push({ sql, params });
     if (/select id from public\.skills where id = any/.test(sql)) {
-      return { rows: params[0].filter((id) => approved.includes(id)).map((id) => ({ id })) };
+      // Pending rows exist in the catalog table too. They come back unless the
+      // lookup filters on review_state, as the real table would.
+      const visible = /review_state = 'approved'/.test(sql) ? approved : [...approved, ...pending];
+      return { rows: params[0].filter((id) => visible.includes(id)).map((id) => ({ id })) };
     }
     // Any other lookup against skills (a slug match, say) would find a row,
     // so a publisher that still provisions would have something to map to.
@@ -88,6 +91,18 @@ describe("publisher guard", () => {
     expect(warned).toMatch(/new:funnel-skill/);
     expect(warned).toMatch(/s_not_in_catalog/);
     expect(client.calls.at(-1).sql).toBe("commit");
+  });
+
+  it("skips a pending skill named in the table", async () => {
+    const md = MANIFEST_WITH_METADATA.replace("s_not_in_catalog", "s_pending");
+    const client = mockClient(["s_domain", "s_grill"], ["s_pending"]);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await publishWeek(client, "2026-W52", parseManifest(md));
+
+    expect(insertedQuads(client).map((q) => q[1])).toEqual(["s_domain", "s_grill"]);
+    expect(warn.mock.calls.map((c) => c.join(" ")).join("\n")).toMatch(/s_pending/);
   });
 
   it("publishes nothing and creates nothing when every row is new", async () => {

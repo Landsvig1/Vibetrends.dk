@@ -140,7 +140,7 @@ export async function publishWeek(client, week, parsed) {
 
     const keep = resolvedRows.filter((r) => liveIds.has(r.skillId));
     if (keep.length === 0) {
-      console.log(`${week}: nothing left after dropping missing skills — publishing nothing.`);
+      console.log(`${week}: nothing left after dropping missing skills, publishing nothing.`);
       await client.query('rollback');
       return;
     }
