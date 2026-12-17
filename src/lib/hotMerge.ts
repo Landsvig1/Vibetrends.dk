@@ -393,118 +393,300 @@ export interface BoardItem {
   position: number;
   catalog: CatalogEntry;
   entry: MergedEntry;
+  /** Always false: the board is catalog-only. Kept so existing readers do not break. */
   isNew: boolean;
+}
+
+/** A catalog row the vetting kept off the board, for the owner to decide on. */
+export interface HeldItem {
+  catalog: CatalogEntry;
+  entry: MergedEntry;
+  reason: string;
 }
 
 export interface BoardResult {
   /** The board, or null when the floor was not met. */
   board: BoardItem[] | null;
+  /** Never populated any more; see buildBoard. */
   newSkills: CatalogEntry[];
+  /** Rows that would have made the board but are held for owner review. */
+  held: HeldItem[];
+  /** Ranked entries the catalog does not carry. Candidates for normal submission review only. */
+  unmatched: MergedEntry[];
   reason?: string;
 }
 
+export interface BuildBoardOptions {
+  /** entry key -> reason. A held entry never reaches the board. */
+  held?: Map<string, string>;
+}
+
 /**
- * Build the Hot board from the ranked entries and existing catalog.
+ * Build the Hot board from the ranked entries and the existing catalog.
  *
- * Top ranked entries enter the board up to MAX_BOARD_SIZE. If an entry matches
- * an existing catalog row, it links to it; if not, a new skill entry is
- * provisioned so the weekly scan introduces new trending skills to the catalog.
+ * Catalog-only: an entry the catalog does not carry is never placed on the
+ * board and never provisioned into the catalog from here. It is returned in
+ * `unmatched` so the manifest can point it at normal submission review. The
+ * W47 to W51 boards showed why: a ranking merge is not a review, and
+ * provisioning from it let paid-platform funnels straight into the catalog.
  *
- * Excludes non-LLM tools and caps max skills per author/repo at MAX_SKILLS_PER_AUTHOR (6).
+ * Entries in `options.held` are skipped and reported in `held` with their
+ * reason. Excludes non-LLM tools and caps skills per repo at
+ * MAX_SKILLS_PER_AUTHOR.
  */
 export function buildBoard(
   rankedOrMatched: MergedEntry[] | MatchReport["matched"],
   catalog?: CatalogEntry[],
-  descriptionsMap?: Map<string, string>
+  options: BuildBoardOptions = {}
 ): BoardResult {
-  // Backwards compatibility if called with matched report array
+  const holds = options.held ?? new Map<string, string>();
+
+  let matched: MatchReport["matched"];
+  let unmatched: MergedEntry[] = [];
   if (Array.isArray(rankedOrMatched) && rankedOrMatched.length > 0 && "catalog" in rankedOrMatched[0]) {
-    const matched = rankedOrMatched as MatchReport["matched"];
-    const filtered = matched.filter((m) => isPureLlmSkill(m.entry));
-    if (filtered.length < MIN_BOARD_SIZE) {
-      return {
-        board: null,
-        newSkills: [],
-        reason: `only ${filtered.length} entries after filtering, floor is ${MIN_BOARD_SIZE}`,
-      };
-    }
-    const board = filtered.slice(0, MAX_BOARD_SIZE).map((m, i) => ({
-      position: i + 1,
-      catalog: m.catalog,
-      entry: m.entry,
-      isNew: Boolean(m.catalog.isNew),
-    }));
-    const newSkills = board.filter((b) => b.isNew).map((b) => b.catalog);
-    return { board, newSkills };
+    matched = rankedOrMatched as MatchReport["matched"];
+  } else {
+    const report = matchToCatalog((rankedOrMatched as MergedEntry[]) ?? [], catalog ?? []);
+    matched = report.matched;
+    unmatched = report.unmatched;
   }
 
-  const ranked = rankedOrMatched as MergedEntry[];
-  if (!ranked || ranked.length < MIN_BOARD_SIZE) {
-    return {
-      board: null,
-      newSkills: [],
-      reason: `only ${ranked?.length ?? 0} ranked entries, floor is ${MIN_BOARD_SIZE}`,
-    };
-  }
-
-  const catalogList = catalog ?? [];
-  const matchReport = matchToCatalog(ranked, catalogList);
-  const matchedMap = new Map<string, CatalogEntry>();
-  for (const m of matchReport.matched) {
-    matchedMap.set(m.entry.key, m.catalog);
-  }
-
-  const boardItems: BoardItem[] = [];
-  const newSkills: CatalogEntry[] = [];
-  const claimedIds = new Set<string>();
+  const board: BoardItem[] = [];
+  const held: HeldItem[] = [];
   const authorCounts = new Map<string, number>();
 
-  for (const entry of ranked) {
-    if (boardItems.length >= MAX_BOARD_SIZE) break;
+  for (const { entry, catalog: row } of matched) {
+    if (board.length >= MAX_BOARD_SIZE) break;
     if (!isPureLlmSkill(entry)) continue;
 
-    const existing = matchedMap.get(entry.key);
-    const authorKey = (entry.repo || existing?.repo || existing?.vibeCoder || entry.slug).toLowerCase();
-    const currentAuthorCount = authorCounts.get(authorKey) || 0;
+    const authorKey = (entry.repo || row.repo || row.vibeCoder || entry.slug).toLowerCase();
+    const count = authorCounts.get(authorKey) || 0;
+    if (count >= MAX_SKILLS_PER_AUTHOR) continue;
 
-    // Enforce author diversity cap
-    if (currentAuthorCount >= MAX_SKILLS_PER_AUTHOR) continue;
-
-    if (existing) {
-      if (claimedIds.has(existing.id)) continue;
-      claimedIds.add(existing.id);
-      authorCounts.set(authorKey, currentAuthorCount + 1);
-      boardItems.push({
-        position: boardItems.length + 1,
-        catalog: existing,
-        entry,
-        isNew: false,
-      });
-    } else {
-      const customDesc = descriptionsMap?.get(entry.key) || descriptionsMap?.get(entry.slug);
-      const newEntry = provisionNewSkill(entry, customDesc);
-      if (claimedIds.has(newEntry.slug)) continue;
-      claimedIds.add(newEntry.slug);
-      authorCounts.set(authorKey, currentAuthorCount + 1);
-      boardItems.push({
-        position: boardItems.length + 1,
-        catalog: newEntry,
-        entry,
-        isNew: true,
-      });
-      newSkills.push(newEntry);
+    const reason = holds.get(entry.key);
+    if (reason !== undefined) {
+      held.push({ catalog: row, entry, reason });
+      continue;
     }
+
+    authorCounts.set(authorKey, count + 1);
+    board.push({ position: board.length + 1, catalog: row, entry, isNew: false });
   }
 
-  if (boardItems.length < MIN_BOARD_SIZE) {
+  if (board.length < MIN_BOARD_SIZE) {
     return {
       board: null,
       newSkills: [],
-      reason: `only ${boardItems.length} board entries, floor is ${MIN_BOARD_SIZE}`,
+      held,
+      unmatched,
+      reason: `only ${board.length} board entries after vetting, floor is ${MIN_BOARD_SIZE}`,
     };
   }
 
-  return { board: boardItems, newSkills };
+  return { board, newSkills: [], held, unmatched };
 }
 
+// --- vetting ---------------------------------------------------------------
 
+/**
+ * Weekly skills.sh installs per GitHub star above which a repo's skills.sh
+ * signal is ignored. Weekly, because that is the signal the board ranks; the
+ * all-time count punishes old, large collections for having existed. Measured
+ * on W50/W51: genuine repos sit at 0.2 to 7 (anthropics/skills 0.65,
+ * mattpocock/skills 3.4, vercel-labs/skills 3.0, heygen-com/hyperframes 6.8);
+ * the paid-platform funnels sat at 2,300 (designed-by-ai) to 20,500
+ * (gencraft-labs). 50 leaves an order of magnitude of headroom on both sides.
+ */
+export const MAX_INSTALLS_PER_STAR = 50;
+
+/**
+ * Two skills from one repo whose all-time install counts sit within this
+ * fraction of each other form a cluster (W50: 102,802 / 102,805, and four
+ * skills between 201,100 and 201,205).
+ *
+ * EVIDENCE ONLY. A cluster is reported but does not drop a signal by itself:
+ * `npx skills add <repo>` installs every sibling at once, so genuine
+ * collections cluster as tightly as scripted ones (W51: mattpocock/skills had
+ * 11 such pairs, coreyhaines31/marketingskills 12). Every scripted cluster seen
+ * so far is also far past MAX_INSTALLS_PER_STAR, which is what drops it.
+ */
+export const INSTALL_CLUSTER_TOLERANCE = 0.005;
+
+/**
+ * Below this many installs the cluster check does not apply. At 12 installs two
+ * skills are "0% apart" by coincidence.
+ */
+export const INSTALL_CLUSTER_MIN_INSTALLS = 1000;
+
+export interface RepoMeta {
+  stars: number;
+  /** ISO timestamp from the GitHub API, or null when unknown. */
+  createdAt: string | null;
+}
+
+/** Rules that drop a repo's skills.sh signal. */
+export type InflationFlag = "installs-per-star" | "no-star-data";
+
+export interface RepoInflation {
+  /** "owner/name", or "" for entries with no repo. */
+  repo: string;
+  /** Sum of the weekly skills.sh signal across the repo's skills. */
+  weekly: number;
+  stars: number | null;
+  /** weekly / stars; Infinity for a zero-star repo with installs; null without star data. */
+  installsPerStar: number | null;
+  flags: InflationFlag[];
+  /** Sibling all-time install counts within INSTALL_CLUSTER_TOLERANCE. Evidence, not a drop rule. */
+  cluster: boolean;
+}
+
+/**
+ * Assess every repo in the skills.sh feed for install inflation.
+ *
+ * `items` is the full feed, not just the entries that will be ranked: the
+ * ratio sums every skill of a repo and the cluster check needs every sibling.
+ * `installs` is the all-time count, `weekly` the ranked weekly signal. Missing
+ * star data is a flag, never a pass: a repo we cannot measure is exactly the
+ * one we cannot vouch for.
+ */
+export function assessInstallInflation(
+  items: Array<{ slug: string; repo: string | null; installs: number; weekly: number }>,
+  meta: Map<string, RepoMeta>
+): Map<string, RepoInflation> {
+  const num = (n: number) => (Number.isFinite(n) ? Math.max(0, n) : 0);
+  const byRepo = new Map<string, { installs: number[]; weekly: number }>();
+  for (const item of items) {
+    const repo = item.repo ?? "";
+    const acc = byRepo.get(repo) ?? { installs: [], weekly: 0 };
+    acc.installs.push(num(item.installs));
+    acc.weekly += num(item.weekly);
+    byRepo.set(repo, acc);
+  }
+
+  const out = new Map<string, RepoInflation>();
+  for (const [repo, acc] of byRepo) {
+    const info = repo ? meta.get(repo) : undefined;
+    const flags: InflationFlag[] = [];
+    let stars: number | null = null;
+    let installsPerStar: number | null = null;
+
+    if (!info || !Number.isFinite(info.stars)) {
+      flags.push("no-star-data");
+    } else {
+      stars = info.stars;
+      installsPerStar = stars > 0 ? acc.weekly / stars : acc.weekly > 0 ? Infinity : 0;
+      if (installsPerStar > MAX_INSTALLS_PER_STAR) flags.push("installs-per-star");
+    }
+
+    out.set(repo, {
+      repo,
+      weekly: acc.weekly,
+      stars,
+      installsPerStar,
+      flags,
+      cluster: hasInstallCluster(acc.installs),
+    });
+  }
+  return out;
+}
+
+function hasInstallCluster(counts: number[]): boolean {
+  const sorted = counts.filter((n) => n >= INSTALL_CLUSTER_MIN_INSTALLS).sort((a, b) => a - b);
+  for (let i = 1; i < sorted.length; i++) {
+    if ((sorted[i] - sorted[i - 1]) / sorted[i] <= INSTALL_CLUSTER_TOLERANCE) return true;
+  }
+  return false;
+}
+
+/**
+ * Drop source entries whose repo is flagged. An entry whose repo was never
+ * assessed counts as missing star data. `counts` tallies each rule that fired.
+ */
+export function filterInflated<T extends { repo: string | null }>(
+  entries: T[],
+  assessment: Map<string, RepoInflation>
+): {
+  kept: T[];
+  dropped: Array<{ entry: T; flags: InflationFlag[] }>;
+  counts: Record<InflationFlag, number>;
+} {
+  const kept: T[] = [];
+  const dropped: Array<{ entry: T; flags: InflationFlag[] }> = [];
+  const counts: Record<InflationFlag, number> = { "installs-per-star": 0, "no-star-data": 0 };
+  for (const entry of entries) {
+    const flags = assessment.get(entry.repo ?? "")?.flags ?? ["no-star-data"];
+    if (flags.length === 0) {
+      kept.push(entry);
+      continue;
+    }
+    dropped.push({ entry, flags });
+    for (const flag of flags) counts[flag]++;
+  }
+  return { kept, dropped, counts };
+}
+
+export type CommercialFlag = "utm" | "credits" | "api-key" | "signup";
+
+/**
+ * Patterns that mark a skill as a funnel into a paid hosted service. Matched
+ * against the repo README and the skill's SKILL.md. A hit does not reject the
+ * row: it holds it for the owner, because a genuine skill can need an API key.
+ */
+const COMMERCIAL_PATTERNS: Array<{ flag: CommercialFlag; pattern: RegExp }> = [
+  { flag: "utm", pattern: /[?&]utm_(?:source|medium|campaign|content|term)=/i },
+  { flag: "credits", pattern: /\bcredits\b/i },
+  {
+    flag: "api-key",
+    pattern: /\b(?:get|obtain|grab|create|generate|claim)\s+(?:your|an|a)\s+(?:free\s+)?api[\s_-]?keys?\b/i,
+  },
+  {
+    flag: "signup",
+    pattern:
+      /\bsign[\s-]?up\s+(?:for|free|at|now|here|today)\b|\bcreate\s+(?:a|an|your)\s+(?:free\s+)?account\b|\bregister\s+(?:for|at|an)\b/i,
+  },
+];
+
+/**
+ * Lines that match a pattern without being a hosted-service funnel: a
+ * newsletter, or the agent's own model provider key (a skill that calls Claude
+ * with ANTHROPIC_API_KEY is not selling anything).
+ */
+const NOT_COMMERCIAL: Partial<Record<CommercialFlag, RegExp>> = {
+  signup: /newsletter/i,
+  "api-key": /\b(?:ANTHROPIC|OPENAI|GEMINI|GOOGLE|OPENROUTER)_API_KEY\b|\b(?:anthropic|openai|claude|gemini)\s+api\s+key/i,
+};
+
+/** Lines where "credits" means acknowledgement, not a paid balance. */
+const ACKNOWLEDGEMENT = /^\s*#+\s*credits\b|^\s*[-*]?\s*credits?\s+(?:to|go(?:es)?\s+to)\b/i;
+
+/** Find commercial signals in README / SKILL.md text, with short evidence for each. */
+export function detectCommercialSignals(text: string): Array<{ flag: CommercialFlag; evidence: string }> {
+  const out: Array<{ flag: CommercialFlag; evidence: string }> = [];
+  const lines = text.split(/\r?\n/);
+  for (const { flag, pattern } of COMMERCIAL_PATTERNS) {
+    for (const line of lines) {
+      if (flag === "credits" && ACKNOWLEDGEMENT.test(line)) continue;
+      if (NOT_COMMERCIAL[flag]?.test(line)) continue;
+      const match = pattern.exec(line);
+      if (!match) continue;
+      out.push({ flag, evidence: evidenceAround(line, match.index, match[0].length) });
+      break;
+    }
+  }
+  return out;
+}
+
+function evidenceAround(line: string, index: number, length: number): string {
+  const start = Math.max(0, index - 30);
+  const end = Math.min(line.length, index + length + 30);
+  return stripDashes(line.slice(start, end))
+    .replace(/[|`]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
+/** Replace em and en dashes, which must never appear in generated markdown. */
+export function stripDashes(text: string): string {
+  return text.replace(/\s*\u2014\s*/g, " - ").replace(/\u2013/g, "-");
+}

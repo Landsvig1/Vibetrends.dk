@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderManifest } from "../scan-hot-skills.mjs";
+import { renderManifest, renderPrBody } from "../scan-hot-skills.mjs";
 import { parseManifest } from "../publish-hot-ranking.mjs";
 
 /**
@@ -151,31 +151,70 @@ describe("parseManifest — untrusted input", () => {
     expect(parseManifest("")).toEqual([]);
   });
 
-  it("parses new skills metadata when present in manifest", () => {
-    const newSkills = [
-      {
-        slug: "ai-music",
-        title: "AI Music",
-        category: "growth-content",
-        description: "Trending AI skill for AI Music.",
-        githubUrl: "https://github.com/genmedia-labs/skills",
-        source: "https://www.skills.sh/genmedia-labs/skills/ai-music",
-        vibeCoder: "genmedia-labs",
-        tags: ["ai-music", "growth-content", "hot"],
-      },
-    ];
-    const newBoard = [
-      boardRow(1, "new:ai-music", "AI Music", 0.05),
-      ...board.slice(0, 4),
-    ];
-    const rendered = renderManifest("2026-W33", newBoard, report, [], newSkills);
-    const parsed = parseManifest(rendered);
-
-    expect(parsed).toHaveLength(5);
-    expect(parsed[0].skillId).toBe("new:ai-music");
-    expect(parsed.newSkills).toHaveLength(1);
-    expect(parsed.newSkills[0].slug).toBe("ai-music");
-    expect(parsed.newSkills[0].category).toBe("growth-content");
+  it("never emits a new skills metadata block, even when handed one", () => {
+    // The board is catalog-only. Anything the catalog does not carry goes
+    // through normal submission review, never through a ranking merge.
+    const rendered = renderManifest("2026-W33", board, report, [], [
+      { slug: "ai-music", title: "AI Music", githubUrl: "https://github.com/genmedia-labs/skills" },
+    ]);
+    expect(rendered).not.toContain("New Skills Metadata");
+    expect(rendered).not.toContain("```json");
+    expect(parseManifest(rendered).newSkills).toEqual([]);
   });
 });
 
+
+describe("manifest with per-row evidence and held rows", () => {
+  const withEvidence = board.map((row, i) => ({
+    ...row,
+    evidence: {
+      repo: i === 0 ? "vercel-labs/skills" : null,
+      stars: i === 0 ? 20000 : null,
+      createdAt: i === 0 ? "2025-11-02T10:00:00Z" : null,
+      installsPerStar: i === 0 ? 2.04 : null,
+      flags: i === 1 ? ["skills.sh ignored: no-star-data"] : [],
+    },
+  }));
+  const held = [
+    {
+      catalog: { id: "s_1785096155999", slug: "promo-video", title: "Promo Video", repo: "funnel/skills" },
+      entry: { key: "funnel/skills#promo-video", slug: "promo-video", repo: "funnel/skills", score: 0.3, contributions: [] },
+      reason: "credits (Get 100 free credits)",
+    },
+  ];
+  const manifest = renderManifest("2026-W51", withEvidence, report, ["inflation filter: 3 dropped"], { held });
+
+  it("adds the evidence columns after Sources", () => {
+    expect(manifest).toContain(
+      "| # | Skill | Skill ID | Score | Sources | Repo | Stars | Created | Installs/star | Flags |"
+    );
+    const row1 = manifest.split("\n").find((l) => l.startsWith("| 1 |"));
+    expect(row1).toContain("| vercel-labs/skills | 20000 | 2025-11-02 | 2.0 | none |");
+    const row2 = manifest.split("\n").find((l) => l.startsWith("| 2 |"));
+    expect(row2).toContain("| n/a | n/a | n/a | n/a | skills.sh ignored: no-star-data |");
+  });
+
+  it("still parses: parseManifest reads the new format", () => {
+    const parsed = parseManifest(manifest);
+    expect(parsed.map((r) => r.skillId)).toEqual(board.map((r) => r.catalog.id));
+    expect(parsed[0].score).toBeCloseTo(0.27273, 5);
+  });
+
+  it("lists held rows with their reason, outside the published table", () => {
+    expect(manifest).toContain("## Held for owner review");
+    expect(manifest).toContain("Promo Video");
+    expect(manifest).toContain("credits (Get 100 free credits)");
+    expect(parseManifest(manifest).map((r) => r.skillId)).not.toContain("s_1785096155999");
+  });
+
+  it("puts the filter counts under Notes", () => {
+    expect(manifest).toMatch(/## Notes\n\n- inflation filter: 3 dropped/);
+  });
+
+  it("contains no em or en dashes, even from a catalog title", () => {
+    const dashed = [{ ...withEvidence[0], catalog: { ...withEvidence[0].catalog, title: "A \u2014 B \u2013 C" } }];
+    const out = renderManifest("2026-W51", dashed, report, ["x \u2014 y"], { held });
+    expect(out).not.toMatch(/[\u2013\u2014]/);
+    expect(renderPrBody("2026-W51", dashed, report, ["x \u2014 y"], { held })).not.toMatch(/[\u2013\u2014]/);
+  });
+});
