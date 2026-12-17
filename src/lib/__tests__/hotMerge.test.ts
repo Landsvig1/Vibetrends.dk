@@ -258,6 +258,11 @@ describe("matchToCatalog", () => {
 });
 
 describe("buildBoard", () => {
+  // The board is catalog-only, so these fixtures carry a catalog row for
+  // every ranked entry.
+  const catalogFor = (ranked: Array<{ slug: string; repo: string | null }>): CatalogEntry[] =>
+    ranked.map((e) => ({ id: `id-${e.slug}`, slug: e.slug, title: e.slug, repo: e.repo }));
+
   const matchedOf = (n: number) =>
     Array.from({ length: n }, (_, i) => ({
       entry: {
@@ -294,27 +299,6 @@ describe("buildBoard", () => {
     expect(buildBoard([]).board).toBeNull();
   });
 
-  it("auto-provisions new skills when ranked entries are not in catalog", () => {
-    const ranked = Array.from({ length: 10 }, (_, i) => ({
-      key: `owner-${i}/repo#skill-${i}`,
-      slug: `skill-${i}`,
-      repo: `owner-${i}/repo`,
-      score: 1 / (i + 1),
-      contributions: [],
-    }));
-    const catalog: CatalogEntry[] = [
-      { id: "s1", slug: "skill-0", title: "Skill 0", repo: "owner-0/repo" },
-    ];
-
-    const result = buildBoard(ranked, catalog);
-    expect(result.board).toHaveLength(10);
-    expect(result.board![0].catalog.id).toBe("s1");
-    expect(result.board![0].isNew).toBe(false);
-    expect(result.board![1].catalog.id).toBe("new:skill-1");
-    expect(result.board![1].isNew).toBe(true);
-    expect(result.newSkills).toHaveLength(9);
-  });
-
   it("enforces MAX_SKILLS_PER_AUTHOR = 6 to guarantee creator diversity", () => {
     const ranked = Array.from({ length: 10 }, (_, i) => ({
       key: `same-creator/skills#tool-${i}`,
@@ -334,7 +318,7 @@ describe("buildBoard", () => {
       });
     }
 
-    const result = buildBoard(ranked, []);
+    const result = buildBoard(ranked, catalogFor(ranked));
     const sameCreatorCount = result.board!.filter(
       (b) => b.entry.repo === "same-creator/skills"
     ).length;
@@ -358,7 +342,7 @@ describe("buildBoard", () => {
       })),
     ];
 
-    const result = buildBoard(ranked, []);
+    const result = buildBoard(ranked, catalogFor(ranked));
     expect(result.board).toHaveLength(6);
     expect(result.board!.some((b) => b.entry.slug === "orca-cli")).toBe(false);
     expect(result.board!.some((b) => b.entry.slug === "traceknot")).toBe(false);
@@ -366,24 +350,6 @@ describe("buildBoard", () => {
     expect(result.board!.some((b) => b.entry.slug === "vercel-optimize")).toBe(false);
   });
 
-  it("attaches authentic custom descriptions when descriptionsMap is provided", () => {
-    const ranked = Array.from({ length: 6 }, (_, i) => ({
-      key: `creator-${i}/skills#skill-${i}`,
-      slug: `skill-${i}`,
-      repo: `creator-${i}/skills`,
-      score: 1 / (i + 1),
-      contributions: [],
-    }));
-    const descriptionsMap = new Map([
-      ["creator-0/skills#skill-0", "A relentless interview to sharpen a plan or design."],
-      ["creator-1/skills#skill-1", "Test-driven development loop for building robust features."],
-    ]);
-
-    const result = buildBoard(ranked, [], descriptionsMap);
-    expect(result.board![0].catalog.description).toBe("A relentless interview to sharpen a plan or design.");
-    expect(result.board![1].catalog.description).toBe("Test-driven development loop for building robust features.");
-    expect(result.board![2].catalog.description).toContain("Skill 2 workflow and prompt instructions");
-  });
 });
 
 describe("inferSkillCategory & slugToTitle & provisionNewSkill & isPureLlmSkill", () => {

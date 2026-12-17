@@ -129,6 +129,6 @@ jobs:
           gh pr create \
             --base main \
             --head "$branch" \
-            --title "Hotteste globalt — ${week}" \
+            --title "Hotteste globalt: ${week}" \
             --body-file rankings/skills-hot/.pr-body.md \
             --label hot-ranking

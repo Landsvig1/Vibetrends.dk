@@ -11,10 +11,20 @@
  * history of every accepted ranking with a reviewer and a timestamp is that
  * claim made auditable.
  *
- * WHAT IT DOES NOT DO: insert catalog rows. Discovery and submission already
- * exist end to end (the Hermes feeder -> /api/agentauth -> pending ->
- * submission-review.yml). Ranked entries this catalog does not carry are listed
- * in the pull request body for that pipeline to pick up. One intake path.
+ * WHAT IT DOES NOT DO: insert catalog rows. The board is catalog-only.
+ * Ranked entries this catalog does not carry are listed under Notes as
+ * candidates for normal submission review, with their repo URL and nothing
+ * more. One intake path.
+ *
+ * VETTING (rule-based, not a name list):
+ *   1. Inflation: a repo's skills.sh signal is ignored when its installs per
+ *      GitHub star exceed MAX_INSTALLS_PER_STAR, when two of its skills have
+ *      install counts within INSTALL_CLUSTER_TOLERANCE of each other, or when
+ *      its star count cannot be read.
+ *   2. Commercial: the repo README and the skill's SKILL.md are read for UTM
+ *      links, "credits", API-key and signup language. A hit holds the row for
+ *      the owner instead of publishing it.
+ * Every rule's count lands in the manifest Notes.
  *
  * Usage:
  *   node --env-file=.env.local scripts/scan-hot-skills.mjs [--dry-run] [--out DIR]
@@ -28,7 +38,20 @@ import {
   buildBoard,
   normalizeRepo,
   entryKey,
+  matchToCatalog,
+  assessInstallInflation,
+  filterInflated,
+  decideCommercialHold,
+  weeklySignal,
+  stripDashes,
+  MAX_INSTALLS_PER_STAR,
+  INSTALL_CLUSTER_TOLERANCE,
 } from '../src/lib/hotMerge.ts';
+import {
+  parseGithubDocSource,
+  skillSlugCandidates,
+  pickDocPathFromTree,
+} from '../src/lib/githubDocSource.ts';
 import { isoWeek } from '../src/lib/isoWeek.ts';
 
 const args = process.argv.slice(2);
@@ -48,6 +71,31 @@ const WEIGHTS = { 'skills.sh': 3, 'github-stars': 2, 'hacker-news': 1 };
 
 const HTTP_TIMEOUT_MS = 20_000;
 
+/** Newcomers listed under Notes as submission candidates, at most. */
+const CANDIDATE_LIMIT = 10;
+
+/** One Notes line per inflation rule, with the repos it caught. */
+function inflationNotes(dropped, counts, assessment, rankedRepos) {
+  const reposFor = (flag) =>
+    [...new Set(dropped.filter((d) => d.flags.includes(flag)).map((d) => d.entry.repo ?? ''))]
+      .map((r) => {
+        const ratio = assessment.get(r)?.installsPerStar;
+        if (!r) return '(no repo)';
+        return flag === 'installs-per-star' && ratio != null
+          ? `${r} ${Number.isFinite(ratio) ? Math.round(ratio) : 'inf'}/star`
+          : r;
+      })
+      .join(', ');
+  const line = (flag, label) =>
+    `inflation filter, ${label}: ${counts[flag]} catalog entries lost their skills.sh signal${counts[flag] ? ` (${reposFor(flag)})` : ''}`;
+  const clustered = [...new Set(rankedRepos)].filter((r) => assessment.get(r ?? '')?.cluster);
+  return [
+    line('installs-per-star', `weekly installs per star above ${MAX_INSTALLS_PER_STAR}`),
+    line('no-star-data', 'no star data'),
+    `install cluster (siblings within ${INSTALL_CLUSTER_TOLERANCE * 100}%, evidence only, nothing dropped): ${clustered.length} catalog repos`,
+  ];
+}
+
 const log = (...a) => console.log(...a);
 const warn = (...a) => console.warn(...a);
 
@@ -62,7 +110,7 @@ const githubToken = process.env.GITHUB_TOKEN;
 
 // Mirrors scripts/refresh-skill-docs.mjs: the direct host db.<ref>.supabase.co
 // is IPv6-only and unreachable on some networks, so route through the IPv4
-// pooler. ssl is mandatory — without it node-postgres silently connects over
+// pooler. ssl is mandatory: without it node-postgres silently connects over
 // plaintext TCP (see AGENTS.md).
 function clientConfig(databaseUrl) {
   const direct = databaseUrl.match(/@db\.([a-z0-9-]+)\.supabase\.co/);
@@ -96,6 +144,7 @@ async function loadCatalog(client) {
     slug: r.slug,
     title: r.title_en,
     repo: normalizeRepo(r.github_url) ?? normalizeRepo(r.source),
+    githubUrl: r.github_url ?? r.source ?? null,
   }));
 }
 
@@ -124,7 +173,7 @@ async function loadBaseline(client, source, week) {
     return new Map(rows.map((r) => [r.entry_key, Number(r.value)]));
   } catch (error) {
     if (error?.code === '42P01') {
-      warn('  ! hot_source_snapshots does not exist yet — no baseline this run');
+      warn('  ! hot_source_snapshots does not exist yet, so no baseline this run');
       return new Map();
     }
     throw error;
@@ -181,27 +230,59 @@ async function fetchSkillsSh(baseline) {
 
   const snapshot = [];
   const entries = [];
+  const items = [];
   let usedFallback = 0;
 
   for (const item of body.entries) {
     const key = entryKey({ slug: item.slug, repo: item.repo });
     snapshot.push({ key, value: item.installs });
 
-    const previous = baseline.get(key);
-    let value;
-    if (previous === undefined) {
-      // No baseline for this entry. Either the first run overall, or a skill
-      // the leaderboard started carrying this week. Fall back to the daily
-      // delta so it is not silently scored zero and buried.
-      value = Math.max(0, item.change ?? 0);
-      usedFallback++;
-    } else {
-      value = Math.max(0, item.installs - previous);
-    }
+    // No baseline means the first run overall, or a skill the leaderboard
+    // started carrying this week: the ranking falls back to the daily delta
+    // so it is not scored zero, and the ratio scales it to a week.
+    const { value, weekly, fallback } = weeklySignal(item, baseline.get(key));
+    if (fallback) usedFallback++;
+    items.push({ slug: item.slug, repo: item.repo, installs: Number(item.installs) || 0, weekly });
     if (value > 0) entries.push({ slug: item.slug, repo: item.repo, value, url: item.url });
   }
 
-  return { entries, snapshot, note: usedFallback ? `${usedFallback} entries had no weekly baseline` : null };
+  return {
+    entries,
+    items,
+    snapshot,
+    note: usedFallback ? `${usedFallback} entries had no weekly baseline` : null,
+  };
+}
+
+const githubHeaders = () => ({
+  Authorization: `Bearer ${githubToken}`,
+  'User-Agent': 'vibetrends-dk-hot-scan',
+  'X-GitHub-Api-Version': '2022-11-28',
+});
+
+/**
+ * Stars and creation date for each repo, from one API call per repo.
+ *
+ * Shared by the star source and the inflation filter. A repo that fails to
+ * load is simply absent from the map, and the inflation filter reads absence
+ * as "no star data", which is a flag, not a pass.
+ */
+async function fetchRepoMeta(repos) {
+  if (!githubToken) throw new Error('GITHUB_TOKEN is not set');
+  const meta = new Map();
+  for (const repo of repos) {
+    try {
+      const data = await getJson(`https://api.github.com/repos/${repo}`, githubHeaders());
+      const stars = Number(data?.stargazers_count);
+      if (Number.isFinite(stars)) {
+        meta.set(repo, { stars, createdAt: typeof data?.created_at === 'string' ? data.created_at : null });
+      }
+    } catch (error) {
+      // One dead or renamed repo must not cost the whole run.
+      warn(`  ! repo metadata for ${repo}: ${error.message}`);
+    }
+  }
+  return meta;
 }
 
 /**
@@ -211,37 +292,18 @@ async function fetchSkillsSh(baseline) {
  * source ranks what we carry, and discovering new repos is the submission
  * pipeline's job, not this one's.
  */
-async function fetchGithubStars(catalog, baseline) {
-  if (!githubToken) throw new Error('GITHUB_TOKEN is not set');
-
+async function fetchGithubStars(catalog, baseline, meta) {
   const repos = [...new Set(catalog.map((c) => c.repo).filter(Boolean))];
   const snapshot = [];
-  const stars = new Map();
-
   for (const repo of repos) {
-    try {
-      const data = await getJson(`https://api.github.com/repos/${repo}`, {
-        Authorization: `Bearer ${githubToken}`,
-        'User-Agent': 'vibetrends-dk-hot-scan',
-        'X-GitHub-Api-Version': '2022-11-28',
-      });
-      const count = Number(data?.stargazers_count);
-      if (Number.isFinite(count)) {
-        stars.set(repo, count);
-        snapshot.push({ key: `repo:${repo}`, value: count });
-      }
-    } catch (error) {
-      // One dead or renamed repo must not cost the whole source. Repos get
-      // archived and moved constantly, and dropping the entire star signal
-      // because of one 404 would be a far bigger distortion than losing one row.
-      warn(`  ! stars for ${repo}: ${error.message}`);
-    }
+    const info = meta.get(repo);
+    if (info) snapshot.push({ key: `repo:${repo}`, value: info.stars });
   }
 
   const entries = [];
   for (const row of catalog) {
     if (!row.repo) continue;
-    const current = stars.get(row.repo);
+    const current = meta.get(row.repo)?.stars;
     const previous = baseline.get(`repo:${row.repo}`);
     // No baseline means no velocity. Absolute star counts are NOT a fallback
     // here: they would rank the oldest repos first, every week, forever.
@@ -255,6 +317,93 @@ async function fetchGithubStars(catalog, baseline) {
     snapshot,
     note: baseline.size === 0 ? 'no star baseline yet, so this source contributed nothing' : null,
   };
+}
+
+// --- commercial check ------------------------------------------------------
+
+const readmeCache = new Map();
+const treeCache = new Map();
+
+/**
+ * Fetch one document and classify the result. Only a 404 is "absent"; any
+ * other non-OK status, a network error or a timeout is an error, so the
+ * commercial check can fail closed instead of reading a 403 as "no README".
+ */
+export async function fetchDocText(url, headers = {}, fetchImpl = fetch) {
+  try {
+    const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+    if (res.status === 404) return { state: 'absent' };
+    if (!res.ok) return { state: 'error', detail: `HTTP ${res.status}` };
+    return { state: 'ok', text: await res.text() };
+  } catch (error) {
+    return { state: 'error', detail: error?.name === 'TimeoutError' ? 'timeout' : String(error?.message ?? error) };
+  }
+}
+
+function fetchReadme(repo, fetchImpl) {
+  if (!readmeCache.has(repo)) {
+    readmeCache.set(
+      repo,
+      fetchDocText(
+        `https://api.github.com/repos/${repo}/readme`,
+        { ...githubHeaders(), Accept: 'application/vnd.github.raw+json' },
+        fetchImpl
+      )
+    );
+  }
+  return readmeCache.get(repo);
+}
+
+/** Every blob path in the repo, or the DocFetch error that stopped the listing. */
+function fetchTree(repo, fetchImpl) {
+  if (!treeCache.has(repo)) {
+    treeCache.set(
+      repo,
+      fetchDocText(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`, githubHeaders(), fetchImpl).then(
+        (doc) => {
+          // 404 (no repo) and 409 (empty repo) both mean no SKILL.md to find.
+          if (doc.state === 'absent' || (doc.state === 'error' && doc.detail === 'HTTP 409')) return { paths: [] };
+          if (doc.state === 'error') return { error: `tree ${doc.detail}` };
+          try {
+            const tree = JSON.parse(doc.text)?.tree ?? [];
+            return { paths: tree.filter((t) => t.type === 'blob').map((t) => t.path) };
+          } catch {
+            return { error: 'tree unreadable' };
+          }
+        }
+      )
+    );
+  }
+  return treeCache.get(repo);
+}
+
+/**
+ * The SKILL.md belonging to one board row: the catalog URL's subdirectory when
+ * it names one, else the tree match on the skill's slug, else a root SKILL.md.
+ */
+async function fetchSkillMd(repo, row, fetchImpl) {
+  const raw = (path) => fetchDocText(`https://raw.githubusercontent.com/${repo}/HEAD/${path}`, {}, fetchImpl);
+  const source = parseGithubDocSource(row.catalog.githubUrl);
+  if (source?.subpath) {
+    const hit = await raw(`${source.subpath.replace(/\/$/, '')}/SKILL.md`);
+    if (hit.state !== 'absent') return hit;
+  }
+  const tree = await fetchTree(repo, fetchImpl);
+  if (tree.error) return { state: 'error', detail: tree.error };
+  const candidates = [row.entry.slug.toLowerCase(), ...skillSlugCandidates(row.catalog.id, row.catalog.title)];
+  const path = pickDocPathFromTree(tree.paths, candidates) ?? (tree.paths.includes('SKILL.md') ? 'SKILL.md' : null);
+  return path ? raw(path) : { state: 'absent' };
+}
+
+/**
+ * Commercial signals for one board row, as a hold reason, or null when clean.
+ * See decideCommercialHold for why a failed fetch holds the row.
+ */
+export async function commercialHoldReason(row, fetchImpl = fetch) {
+  const repo = row.entry.repo ?? row.catalog.repo;
+  if (!repo) return 'no GitHub repo, so README and SKILL.md could not be checked';
+  const [readme, skillMd] = await Promise.all([fetchReadme(repo, fetchImpl), fetchSkillMd(repo, row, fetchImpl)]);
+  return decideCommercialHold({ readme, skillMd });
 }
 
 /**
@@ -292,73 +441,96 @@ async function fetchHackerNews(catalog) {
 
 // --- manifest --------------------------------------------------------------
 
-export function renderManifest(week, board, report, notes, newSkills = []) {
+const fmtCell = (v) => (v === null || v === undefined || v === '' ? 'n/a' : String(v).replace(/\|/g, '/'));
+
+function fmtRatio(v) {
+  if (v === null || v === undefined) return 'n/a';
+  if (!Number.isFinite(v)) return 'inf';
+  return v.toFixed(1);
+}
+
+/**
+ * The manifest a human reviews and the publisher parses back.
+ *
+ * Columns # / Skill / Skill ID / Score are what parseManifest in
+ * scripts/publish-hot-ranking.mjs reads by position. The evidence columns sit
+ * after Sources so that contract does not move. Held rows are a bullet list,
+ * never table rows, so they cannot be published by accident.
+ */
+export function renderManifest(week, board, report, notes, extras = {}) {
+  // An older caller passed a newSkills array here. That block is gone: the
+  // board is catalog-only.
+  const { held = [] } = Array.isArray(extras) ? {} : extras;
   const lines = [
-    `# Hotteste globalt — ${week}`,
+    `# Hotteste globalt: ${week}`,
     '',
     '<!-- Generated by scripts/scan-hot-skills.mjs. Merging this PR publishes',
     '     the ranking; closing it discards the week. Edit the table to change',
     '     the board, or close the PR if the week is not worth publishing. -->',
     '',
-    '| # | Skill | Skill ID | Score | Sources |',
-    '| --: | --- | --- | --: | --- |',
+    '| # | Skill | Skill ID | Score | Sources | Repo | Stars | Created | Installs/star | Flags |',
+    '| --: | --- | --- | --: | --- | --- | --: | --- | --: | --- |',
   ];
   for (const row of board) {
     const sources = row.entry.contributions
       .map((c) => `${c.source} #${c.rank} (${c.value})`)
       .join(', ');
+    const ev = row.evidence ?? {};
+    const created = ev.createdAt ? String(ev.createdAt).slice(0, 10) : null;
+    const flags = ev.flags && ev.flags.length ? ev.flags.join('; ') : 'none';
     lines.push(
-      `| ${row.position} | ${row.catalog.title} | \`${row.catalog.id}\` | ${row.entry.score.toFixed(5)} | ${sources} |`
+      `| ${row.position} | ${fmtCell(row.catalog.title)} | \`${row.catalog.id}\` | ${row.entry.score.toFixed(5)} | ${sources || 'n/a'} | ${fmtCell(ev.repo)} | ${fmtCell(ev.stars)} | ${fmtCell(created)} | ${fmtRatio(ev.installsPerStar)} | ${fmtCell(flags)} |`
     );
+  }
+  if (held.length) {
+    lines.push('', '## Held for owner review', '');
+    lines.push('Kept off the board by the commercial check. Add a row to the table above only if the owner clears it.');
+    lines.push('');
+    for (const h of held) {
+      const repo = h.entry.repo ?? h.catalog.repo;
+      lines.push(
+        `- **${h.catalog.title}** (\`${h.catalog.id}\`${repo ? `, https://github.com/${repo}` : ''}): ${h.reason}`
+      );
+    }
   }
   lines.push('', '## Sources used', '');
   for (const u of report.used) {
-    lines.push(`- **${u.source}** — weight ${u.weight.toFixed(3)}, ${u.count} entries`);
+    lines.push(`- **${u.source}**: weight ${u.weight.toFixed(3)}, ${u.count} entries`);
   }
   if (report.dropped.length) {
     lines.push('', '## Sources dropped', '');
-    for (const d of report.dropped) lines.push(`- **${d.source}** — ${d.reason}`);
+    for (const d of report.dropped) lines.push(`- **${d.source}**: ${d.reason}`);
   }
   if (notes.length) {
     lines.push('', '## Notes', '');
     for (const n of notes) lines.push(`- ${n}`);
   }
 
-  if (newSkills && newSkills.length > 0) {
-    lines.push('', '## New Skills Metadata', '', '```json');
-    const payload = newSkills.map((s) => ({
-      slug: s.slug,
-      title: s.title,
-      category: s.category,
-      description_en: s.description,
-      github_url: s.githubUrl,
-      source: s.source,
-      vibe_coder: s.vibeCoder,
-      tags: s.tags,
-    }));
-    lines.push(JSON.stringify(payload, null, 2));
-    lines.push('```');
-  }
-
-  return lines.join('\n') + '\n';
+  return stripDashes(lines.join('\n') + '\n');
 }
 
-function renderPrBody(week, board, report, notes, newSkills = []) {
+export function renderPrBody(week, board, report, notes, extras = {}) {
+  const { held = [] } = Array.isArray(extras) ? {} : extras;
   const lines = [
     `Weekly Hot ranking for **${week}**, proposed by \`scripts/scan-hot-skills.mjs\`.`,
     '',
-    '**Merge** publishes this ranking, provisions any new trending skills into the catalog, and revalidates the caches. **Close** discards the week; the board simply expires.',
+    '**Merge** publishes this ranking and revalidates the caches. **Close** discards the week; the board simply expires. Only skills already in the catalog can appear.',
     '',
-    '| # | Skill | Status | Score | Sources |',
-    '| --: | --- | --- | --: | --- |',
+    '| # | Skill | Score | Sources | Repo | Stars | Installs/star | Flags |',
+    '| --: | --- | --: | --- | --- | --: | --: | --- |',
   ];
   for (const row of board) {
-    const status = row.isNew ? '✨ New' : 'Existing';
+    const ev = row.evidence ?? {};
+    const flags = ev.flags && ev.flags.length ? ev.flags.join('; ') : 'none';
     lines.push(
-      `| ${row.position} | ${row.catalog.title} | ${status} | ${row.entry.score.toFixed(5)} | ${row.entry.contributions
+      `| ${row.position} | ${fmtCell(row.catalog.title)} | ${row.entry.score.toFixed(5)} | ${row.entry.contributions
         .map((c) => `${c.source} #${c.rank}`)
-        .join(', ')} |`
+        .join(', ')} | ${fmtCell(ev.repo)} | ${fmtCell(ev.stars)} | ${fmtRatio(ev.installsPerStar)} | ${fmtCell(flags)} |`
     );
+  }
+  if (held.length) {
+    lines.push('', '**Held for owner review** (not on the board):');
+    for (const h of held) lines.push(`- ${h.catalog.title} (\`${h.catalog.id}\`): ${h.reason}`);
   }
   lines.push('', `Sources used: ${report.used.map((u) => u.source).join(', ') || 'none'}.`);
   if (report.dropped.length) {
@@ -369,16 +541,7 @@ function renderPrBody(week, board, report, notes, newSkills = []) {
     lines.push('> Their weight was redistributed across the survivors. Check the ranking still looks defensible before merging.');
   }
   for (const n of notes) lines.push(`\n> Note: ${n}`);
-
-  if (newSkills && newSkills.length > 0) {
-    lines.push('', '## ✨ New skills to be onboarded to the catalog', '');
-    lines.push('Merging this PR will automatically add the following skills to `public.skills`:');
-    lines.push('');
-    for (const s of newSkills) {
-      lines.push(`- **${s.title}** (\`${s.slug}\`) — *${s.category}* — [Source/Repo](${s.githubUrl || s.source})`);
-    }
-  }
-  return lines.join('\n') + '\n';
+  return stripDashes(lines.join('\n') + '\n');
 }
 
 /**
@@ -468,13 +631,56 @@ async function main() {
     const snapshots = [];
     const results = [];
 
-    // Each source is attempted independently. A failure drops that source and
-    // is reported; it never aborts the run, and it never silently becomes an
-    // empty-but-successful list (mergeSources treats those the same way, but
-    // the reason differs and the PR body says which).
+    // skills.sh first: its feed decides which extra repos need metadata.
+    let skills = null;
+    try {
+      skills = await fetchSkillsSh(skillsBaseline);
+      if (skills.snapshot.length) snapshots.push({ source: 'skills.sh', rows: skills.snapshot });
+      if (skills.note) notes.push(`skills.sh: ${skills.note}`);
+    } catch (error) {
+      warn(`  skills.sh: FAILED: ${error.message}`);
+      results.push({ source: 'skills.sh', weight: WEIGHTS['skills.sh'], entries: [], error: error.message });
+    }
+
+    // Catalog-only: split the skills.sh entries into catalog rows and
+    // newcomers before ranking, so newcomers never take a rank.
+    let skillsCatalog = [];
+    let candidatePool = [];
+    if (skills) {
+      const pseudo = [...skills.entries]
+        .sort((a, b) => b.value - a.value)
+        .map((e) => ({ ...e, key: entryKey(e), score: e.value, contributions: [] }));
+      const { matched, unmatched } = matchToCatalog(pseudo, catalog);
+      skillsCatalog = matched.map((m) => m.entry);
+      candidatePool = unmatched.slice(0, CANDIDATE_LIMIT);
+      notes.push(
+        `catalog-only: ${unmatched.length} skills.sh entries are not in the catalog and were not ranked`
+      );
+    }
+
+    const repos = new Set(catalog.map((c) => c.repo).filter(Boolean));
+    for (const e of [...skillsCatalog, ...candidatePool]) if (e.repo) repos.add(e.repo);
+    let meta = new Map();
+    try {
+      meta = await fetchRepoMeta([...repos]);
+      log(`Repo metadata: ${meta.size} of ${repos.size} repos`);
+    } catch (error) {
+      warn(`  repo metadata: FAILED: ${error.message}`);
+    }
+
+    // Inflation filter on the skills.sh signal. Missing star data is a flag.
+    const assessment = assessInstallInflation(skills?.items ?? [], meta);
+    if (skills) {
+      const { kept, dropped, counts } = filterInflated(skillsCatalog, assessment);
+      const toEntry = (e) => ({ slug: e.slug, repo: e.repo, value: e.value, url: e.url });
+      results.push({ source: 'skills.sh', weight: WEIGHTS['skills.sh'], entries: kept.map(toEntry) });
+      log(`  skills.sh: ${kept.length} ranked entries (${dropped.length} dropped by the inflation filter)`);
+      notes.push(...inflationNotes(dropped, counts, assessment, skillsCatalog.map((e) => e.repo)));
+    }
+    const candidates = filterInflated(candidatePool, assessment).kept;
+
     for (const [name, run] of [
-      ['skills.sh', () => fetchSkillsSh(skillsBaseline)],
-      ['github-stars', () => fetchGithubStars(catalog, starsBaseline)],
+      ['github-stars', () => fetchGithubStars(catalog, starsBaseline, meta)],
       ['hacker-news', () => fetchHackerNews(catalog)],
     ]) {
       try {
@@ -484,7 +690,7 @@ async function main() {
         if (snapshot.length) snapshots.push({ source: name, rows: snapshot });
         results.push({ source: name, weight: WEIGHTS[name], entries });
       } catch (error) {
-        warn(`  ${name}: FAILED — ${error.message}`);
+        warn(`  ${name}: FAILED: ${error.message}`);
         results.push({ source: name, weight: WEIGHTS[name], entries: [], error: error.message });
       }
     }
@@ -499,7 +705,7 @@ async function main() {
         } catch (error) {
           if (error?.code === '42P01') {
             warn('  ! cannot store a baseline: hot_source_snapshots does not exist yet');
-            notes.push('no baseline was stored — apply the hot_source_snapshots migration');
+            notes.push('no baseline was stored: apply the hot_source_snapshots migration');
             break;
           }
           throw error;
@@ -515,41 +721,62 @@ async function main() {
       return;
     }
 
-    // Fetch upstream descriptions for top candidate entries that aren't yet in the catalog
-    const catalogSlugs = new Set(catalog.map((c) => c.slug.toLowerCase()));
-    const descriptionsMap = new Map();
-    const candidateUncataloged = report.ranked
-      .filter((r) => !catalogSlugs.has(r.slug.toLowerCase()))
-      .slice(0, 30);
-
-    await Promise.all(
-      candidateUncataloged.map(async (entry) => {
-        try {
-          const desc = await fetchUpstreamSkillDescription(
-            entry.repo,
-            entry.slug,
-            entry.slug.replace(/[-_]/g, ' ')
-          );
-          descriptionsMap.set(entry.key, desc);
-          descriptionsMap.set(entry.slug, desc);
-        } catch {
-          // Ignore failure
+    // Commercial check. Each pass checks the rows newly on the board; a hit
+    // holds the row and the board is rebuilt so the next entry moves up.
+    const held = new Map();
+    const checked = new Set();
+    let result;
+    for (;;) {
+      result = buildBoard(report.ranked, catalog, { held });
+      const fresh = (result.board ?? []).filter((r) => !checked.has(r.entry.key));
+      if (fresh.length === 0) break;
+      let changed = false;
+      for (const row of fresh) {
+        checked.add(row.entry.key);
+        const reason = await commercialHoldReason(row);
+        if (reason) {
+          held.set(row.entry.key, reason);
+          changed = true;
         }
-      })
-    );
+      }
+      if (!changed) break;
+    }
+    notes.push(`commercial check: ${result.held.length} rows held for owner review`);
+    for (const c of candidates) {
+      notes.push(
+        `candidate for normal submission review: ${c.slug}${c.repo ? ` (https://github.com/${c.repo})` : ''}`
+      );
+    }
 
-    const { board, newSkills, reason } = buildBoard(report.ranked, catalog, descriptionsMap);
+    const { board, reason } = result;
     if (!board) {
       log(`No board proposed: ${reason}`);
+      if (dryRun) log(`\n--- held / notes ---\n${renderManifest(week, [], report, notes, { held: result.held })}`);
       return;
     }
 
-    log(`Board proposed: ${board.length} entries (${newSkills.length} new skills to onboard)`);
+    for (const row of board) {
+      const repo = row.entry.repo ?? row.catalog.repo ?? null;
+      const info = repo ? meta.get(repo) : undefined;
+      const a = assessment.get(repo ?? '');
+      row.evidence = {
+        repo,
+        stars: info?.stars ?? null,
+        createdAt: info?.createdAt ?? null,
+        installsPerStar: a?.installsPerStar ?? null,
+        flags: [
+          ...(a?.flags.length ? [`skills.sh ignored: ${a.flags.join(', ')}`] : []),
+          ...(a?.cluster ? ['install-cluster (evidence)'] : []),
+        ],
+      };
+    }
+
+    log(`Board proposed: ${board.length} entries, ${result.held.length} held`);
 
     mkdirSync(outDir, { recursive: true });
     const manifestPath = join(outDir, `${week}.md`);
-    const manifest = renderManifest(week, board, report, notes, newSkills);
-    const prBody = renderPrBody(week, board, report, notes, newSkills);
+    const manifest = renderManifest(week, board, report, notes, { held: result.held });
+    const prBody = renderPrBody(week, board, report, notes, { held: result.held });
 
     if (dryRun) {
       log(`\n--- ${manifestPath} ---\n${manifest}`);
