@@ -3,6 +3,8 @@ import {
   assessInstallInflation,
   filterInflated,
   detectCommercialSignals,
+  decideCommercialHold,
+  weeklySignal,
   buildBoard,
   stripDashes,
   MAX_INSTALLS_PER_STAR,
@@ -158,6 +160,55 @@ describe("assessInstallInflation", () => {
   });
 });
 
+describe("weeklySignal: the no-baseline path", () => {
+  it("diffs against the baseline when there is one, for both ranking and ratio", () => {
+    expect(weeklySignal({ installs: 1_500, change: 40 }, 1_000)).toEqual({ value: 500, weekly: 500, fallback: false });
+  });
+
+  it("ranks a no-baseline entry on its daily change but scales the ratio to a week", () => {
+    expect(weeklySignal({ installs: 9_000, change: 300 }, undefined)).toEqual({
+      value: 300,
+      weekly: 2_100,
+      fallback: true,
+    });
+  });
+
+  it("never goes negative", () => {
+    expect(weeklySignal({ installs: 10, change: -5 }, undefined)).toEqual({ value: 0, weekly: 0, fallback: true });
+    expect(weeklySignal({ installs: 10, change: null }, 50)).toEqual({ value: 0, weekly: 0, fallback: false });
+  });
+
+  it("flags a first-week repo at 60 to 350 weekly installs per star", () => {
+    // Daily change 10 to 50 per star looks like 10 to 50 "per week" unscaled,
+    // which would pass the threshold of 50.
+    for (const dailyPerStar of [10, 30, 50]) {
+      const stars = 100;
+      const s1 = weeklySignal({ installs: 1, change: dailyPerStar * stars }, undefined);
+      const result = assessInstallInflation(
+        [{ slug: "a", repo: "new/repo", installs: 1, weekly: s1.weekly }],
+        meta([["new/repo", stars]])
+      );
+      expect(result.get("new/repo")!.installsPerStar).toBe(dailyPerStar * 7);
+      expect(result.get("new/repo")!.flags).toContain("installs-per-star");
+    }
+  });
+
+  it("does not mix daily and weekly units within one repo", () => {
+    // One sibling with a baseline (700 this week), one without (100/day).
+    const a = weeklySignal({ installs: 1_700, change: 100 }, 1_000);
+    const b = weeklySignal({ installs: 5_000, change: 100 }, undefined);
+    const result = assessInstallInflation(
+      [
+        { slug: "a", repo: "o/r", installs: 1_700, weekly: a.weekly },
+        { slug: "b", repo: "o/r", installs: 5_000, weekly: b.weekly },
+      ],
+      meta([["o/r", 100]])
+    );
+    expect(result.get("o/r")!.weekly).toBe(1_400);
+    expect(result.get("o/r")!.installsPerStar).toBe(14);
+  });
+});
+
 describe("filterInflated", () => {
   it("drops entries of flagged repos, counts each rule, and keeps cluster-only repos", () => {
     const assessment = assessInstallInflation(
@@ -227,6 +278,24 @@ describe("detectCommercialSignals", () => {
     expect(flags("<b>CRO</b><br/>cro<br/>signup<br/>onboarding")).toEqual([]);
   });
 
+  it("finds 'requires an API key' phrasing for a hosted service", () => {
+    expect(flags("This skill requires an API key from fal.ai.")).toContain("api-key");
+    expect(flags("Requires a RunComfy API key.")).toContain("api-key");
+    expect(flags("You need your API key before the first run.")).toContain("api-key");
+  });
+
+  it("finds a vendor env var that points at a hosted signup", () => {
+    expect(flags("export RUNCOMFY_API_KEY=... (get one at https://www.runcomfy.com/dashboard)")).toContain("api-key");
+    expect(flags("Sign up, then set INFSH_API_KEY in your shell.")).toContain("api-key");
+  });
+
+  it("does not flag a vendor env var with no signup or URL, or a model-provider requirement", () => {
+    expect(flags("export SERPER_API_KEY=xxx")).toEqual([]);
+    expect(flags("Requires an Anthropic API key.")).toEqual([]);
+    expect(flags("Set OPENAI_API_KEY from https://platform.openai.com/api-keys")).toEqual([]);
+    expect(flags('Store YOUR_API_KEY at https://example.com/docs as a secret')).toEqual([]);
+  });
+
   it("finds an account signup", () => {
     expect(flags('<a href="https://app.example.so/signup"><b>Sign up free</b></a>')).toContain("signup");
     expect(flags("Sign up for a free account at example.com to use this skill.")).toContain("signup");
@@ -251,6 +320,52 @@ describe("detectCommercialSignals", () => {
   it("keeps evidence free of table pipes and newlines", () => {
     const [signal] = detectCommercialSignals("a | b | 500 credits | c\nnext line");
     expect(signal.evidence).not.toMatch(/[|\n]/);
+  });
+});
+
+describe("decideCommercialHold", () => {
+  const ok = (text: string) => ({ state: "ok" as const, text });
+  const absent = { state: "absent" as const };
+  const error = (detail: string) => ({ state: "error" as const, detail });
+
+  it("clears a row whose docs were read and are clean", () => {
+    expect(decideCommercialHold({ readme: ok("# tdd"), skillMd: ok("Write the test first.") })).toBeNull();
+  });
+
+  it("clears a row when only one doc exists and it is clean (404 means absent)", () => {
+    expect(decideCommercialHold({ readme: ok("# tdd"), skillMd: absent })).toBeNull();
+  });
+
+  it("holds a row with signals and names the doc", () => {
+    expect(decideCommercialHold({ readme: ok("Get 100 free credits"), skillMd: absent })).toMatch(
+      /^credits in README: /
+    );
+  });
+
+  for (const [label, detail] of [
+    ["403", "HTTP 403"],
+    ["5xx", "HTTP 502"],
+    ["timeout", "timeout"],
+  ]) {
+    it(`holds a row as unchecked when the README fetch fails with ${label}`, () => {
+      const reason = decideCommercialHold({ readme: error(detail), skillMd: ok("clean") });
+      expect(reason).toBe(`could not be checked: README ${detail}`);
+    });
+
+    it(`holds a row as unchecked when the SKILL.md fetch fails with ${label}`, () => {
+      const reason = decideCommercialHold({ readme: ok("clean"), skillMd: error(detail) });
+      expect(reason).toBe(`could not be checked: SKILL.md ${detail}`);
+    });
+  }
+
+  it("reports a failed fetch even when the other doc carries signals", () => {
+    const reason = decideCommercialHold({ readme: error("HTTP 403"), skillMd: ok("Sign up for free at x.com") })!;
+    expect(reason).toContain("could not be checked: README HTTP 403");
+    expect(reason).toContain("signup in SKILL.md");
+  });
+
+  it("holds a row when neither doc exists", () => {
+    expect(decideCommercialHold({ readme: absent, skillMd: absent })).toBe("no README or SKILL.md found");
   });
 });
 

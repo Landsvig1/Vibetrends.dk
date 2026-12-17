@@ -518,6 +518,30 @@ export const INSTALL_CLUSTER_TOLERANCE = 0.005;
  */
 export const INSTALL_CLUSTER_MIN_INSTALLS = 1000;
 
+/**
+ * One skills.sh entry's signal for the week.
+ *
+ * `value` is what the ranking uses: the weekly install delta against our own
+ * baseline, or skills.sh's day-over-day `change` when there is no baseline yet
+ * (the first week a skill appears), so a newcomer is not scored zero.
+ *
+ * `weekly` is what the inflation ratio uses, always in weekly units: the same
+ * delta, or the daily change times 7. Dividing an unscaled daily figure by
+ * stars would let a first-week funnel through at up to 7x the threshold, and a
+ * repo mixing both kinds of sibling would sum two units.
+ */
+export function weeklySignal(
+  item: { installs: number; change: number | null | undefined },
+  previous: number | undefined
+): { value: number; weekly: number; fallback: boolean } {
+  if (previous === undefined) {
+    const daily = Math.max(0, Number(item.change) || 0);
+    return { value: daily, weekly: daily * 7, fallback: true };
+  }
+  const delta = Math.max(0, (Number(item.installs) || 0) - previous);
+  return { value: delta, weekly: delta, fallback: false };
+}
+
 export interface RepoMeta {
   stars: number;
   /** ISO timestamp from the GitHub API, or null when unknown. */
@@ -632,17 +656,26 @@ export type CommercialFlag = "utm" | "credits" | "api-key" | "signup";
  * against the repo README and the skill's SKILL.md. A hit does not reject the
  * row: it holds it for the owner, because a genuine skill can need an API key.
  */
-const COMMERCIAL_PATTERNS: Array<{ flag: CommercialFlag; pattern: RegExp }> = [
-  { flag: "utm", pattern: /[?&]utm_(?:source|medium|campaign|content|term)=/i },
-  { flag: "credits", pattern: /\bcredits\b/i },
+const COMMERCIAL_PATTERNS: Array<{ flag: CommercialFlag; patterns: RegExp[] }> = [
+  { flag: "utm", patterns: [/[?&]utm_(?:source|medium|campaign|content|term)=/i] },
+  { flag: "credits", patterns: [/\bcredits\b/i] },
   {
     flag: "api-key",
-    pattern: /\b(?:get|obtain|grab|create|generate|claim)\s+(?:your|an|a)\s+(?:free\s+)?api[\s_-]?keys?\b/i,
+    patterns: [
+      /\b(?:get|obtain|grab|create|generate|claim)\s+(?:your|an|a)\s+(?:free\s+)?api[\s_-]?keys?\b/i,
+      /\b(?:requires?|needs?)\s+(?:an|a|your)\s+(?:[\w.-]+\s+)?api[\s_-]?keys?\b/i,
+      // A vendor env var counts only next to a URL or signup on the same
+      // line: a bare `export SERPER_API_KEY=` or a MY_API_KEY placeholder in
+      // an example is configuration, not a funnel.
+      /\b(?!(?:MY|YOUR|EXAMPLE|SOME|THE)_)[A-Z][A-Z0-9]*_API_KEY\b.*(?:https?:\/\/|\bsign[\s-]?up\b|\bdashboard\b)/,
+      /(?:https?:\/\/|\b[Ss]ign[\s-]?up\b|\bdashboard\b).*\b(?!(?:MY|YOUR|EXAMPLE|SOME|THE)_)[A-Z][A-Z0-9]*_API_KEY\b/,
+    ],
   },
   {
     flag: "signup",
-    pattern:
+    patterns: [
       /\bsign[\s-]?up\s+(?:for|free|at|now|here|today)\b|\bcreate\s+(?:a|an|your)\s+(?:free\s+)?account\b|\bregister\s+(?:for|at|an)\b/i,
+    ],
   },
 ];
 
@@ -663,17 +696,48 @@ const ACKNOWLEDGEMENT = /^\s*#+\s*credits\b|^\s*[-*]?\s*credits?\s+(?:to|go(?:es
 export function detectCommercialSignals(text: string): Array<{ flag: CommercialFlag; evidence: string }> {
   const out: Array<{ flag: CommercialFlag; evidence: string }> = [];
   const lines = text.split(/\r?\n/);
-  for (const { flag, pattern } of COMMERCIAL_PATTERNS) {
+  for (const { flag, patterns } of COMMERCIAL_PATTERNS) {
     for (const line of lines) {
       if (flag === "credits" && ACKNOWLEDGEMENT.test(line)) continue;
       if (NOT_COMMERCIAL[flag]?.test(line)) continue;
-      const match = pattern.exec(line);
+      const match = patterns.map((p) => p.exec(line)).find(Boolean);
       if (!match) continue;
       out.push({ flag, evidence: evidenceAround(line, match.index, match[0].length) });
       break;
     }
   }
   return out;
+}
+
+/** One fetched document: read, absent (404 only), or failed. */
+export type DocFetch = { state: "ok"; text: string } | { state: "absent" } | { state: "error"; detail: string };
+
+/**
+ * The commercial verdict for one board row, as a hold reason, or null to clear.
+ *
+ * Fails closed: a fetch that failed for any reason other than 404 holds the
+ * row as unchecked, because "could not read the README" is not "the README is
+ * clean". A row with neither doc is held too.
+ */
+export function decideCommercialHold(docs: { readme: DocFetch; skillMd: DocFetch }): string | null {
+  const reasons: string[] = [];
+  const found = new Map<CommercialFlag, string>();
+  for (const [label, doc] of [
+    ["README", docs.readme],
+    ["SKILL.md", docs.skillMd],
+  ] as const) {
+    if (doc.state === "error") {
+      reasons.push(`could not be checked: ${label} ${doc.detail}`);
+    } else if (doc.state === "ok") {
+      for (const { flag, evidence } of detectCommercialSignals(doc.text)) {
+        if (!found.has(flag)) found.set(flag, `${flag} in ${label}: "${evidence}"`);
+      }
+    }
+  }
+  reasons.push(...found.values());
+  if (reasons.length) return reasons.join("; ");
+  if (docs.readme.state === "absent" && docs.skillMd.state === "absent") return "no README or SKILL.md found";
+  return null;
 }
 
 function evidenceAround(line: string, index: number, length: number): string {

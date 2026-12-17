@@ -41,7 +41,8 @@ import {
   matchToCatalog,
   assessInstallInflation,
   filterInflated,
-  detectCommercialSignals,
+  decideCommercialHold,
+  weeklySignal,
   stripDashes,
   MAX_INSTALLS_PER_STAR,
   INSTALL_CLUSTER_TOLERANCE,
@@ -236,18 +237,12 @@ async function fetchSkillsSh(baseline) {
     const key = entryKey({ slug: item.slug, repo: item.repo });
     snapshot.push({ key, value: item.installs });
 
-    const previous = baseline.get(key);
-    let value;
-    if (previous === undefined) {
-      // No baseline for this entry. Either the first run overall, or a skill
-      // the leaderboard started carrying this week. Fall back to the daily
-      // delta so it is not silently scored zero and buried.
-      value = Math.max(0, item.change ?? 0);
-      usedFallback++;
-    } else {
-      value = Math.max(0, item.installs - previous);
-    }
-    items.push({ slug: item.slug, repo: item.repo, installs: Number(item.installs) || 0, weekly: value });
+    // No baseline means the first run overall, or a skill the leaderboard
+    // started carrying this week: the ranking falls back to the daily delta
+    // so it is not scored zero, and the ratio scales it to a week.
+    const { value, weekly, fallback } = weeklySignal(item, baseline.get(key));
+    if (fallback) usedFallback++;
+    items.push({ slug: item.slug, repo: item.repo, installs: Number(item.installs) || 0, weekly });
     if (value > 0) entries.push({ slug: item.slug, repo: item.repo, value, url: item.url });
   }
 
@@ -329,32 +324,54 @@ async function fetchGithubStars(catalog, baseline, meta) {
 const readmeCache = new Map();
 const treeCache = new Map();
 
-async function getText(url, headers = {}) {
-  const res = await fetch(url, { headers, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
-  if (!res.ok) return null;
-  return res.text();
+/**
+ * Fetch one document and classify the result. Only a 404 is "absent"; any
+ * other non-OK status, a network error or a timeout is an error, so the
+ * commercial check can fail closed instead of reading a 403 as "no README".
+ */
+export async function fetchDocText(url, headers = {}, fetchImpl = fetch) {
+  try {
+    const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+    if (res.status === 404) return { state: 'absent' };
+    if (!res.ok) return { state: 'error', detail: `HTTP ${res.status}` };
+    return { state: 'ok', text: await res.text() };
+  } catch (error) {
+    return { state: 'error', detail: error?.name === 'TimeoutError' ? 'timeout' : String(error?.message ?? error) };
+  }
 }
 
-async function fetchReadme(repo) {
+function fetchReadme(repo, fetchImpl) {
   if (!readmeCache.has(repo)) {
     readmeCache.set(
       repo,
-      getText(`https://api.github.com/repos/${repo}/readme`, {
-        ...githubHeaders(),
-        Accept: 'application/vnd.github.raw+json',
-      }).catch(() => null)
+      fetchDocText(
+        `https://api.github.com/repos/${repo}/readme`,
+        { ...githubHeaders(), Accept: 'application/vnd.github.raw+json' },
+        fetchImpl
+      )
     );
   }
   return readmeCache.get(repo);
 }
 
-async function fetchTree(repo) {
+/** Every blob path in the repo, or the DocFetch error that stopped the listing. */
+function fetchTree(repo, fetchImpl) {
   if (!treeCache.has(repo)) {
     treeCache.set(
       repo,
-      getJson(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`, githubHeaders())
-        .then((d) => (d?.tree ?? []).filter((t) => t.type === 'blob').map((t) => t.path))
-        .catch(() => [])
+      fetchDocText(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`, githubHeaders(), fetchImpl).then(
+        (doc) => {
+          // 404 (no repo) and 409 (empty repo) both mean no SKILL.md to find.
+          if (doc.state === 'absent' || (doc.state === 'error' && doc.detail === 'HTTP 409')) return { paths: [] };
+          if (doc.state === 'error') return { error: `tree ${doc.detail}` };
+          try {
+            const tree = JSON.parse(doc.text)?.tree ?? [];
+            return { paths: tree.filter((t) => t.type === 'blob').map((t) => t.path) };
+          } catch {
+            return { error: 'tree unreadable' };
+          }
+        }
+      )
     );
   }
   return treeCache.get(repo);
@@ -364,36 +381,29 @@ async function fetchTree(repo) {
  * The SKILL.md belonging to one board row: the catalog URL's subdirectory when
  * it names one, else the tree match on the skill's slug, else a root SKILL.md.
  */
-async function fetchSkillMd(repo, row, entry) {
+async function fetchSkillMd(repo, row, fetchImpl) {
+  const raw = (path) => fetchDocText(`https://raw.githubusercontent.com/${repo}/HEAD/${path}`, {}, fetchImpl);
   const source = parseGithubDocSource(row.catalog.githubUrl);
-  const raw = (path) => getText(`https://raw.githubusercontent.com/${repo}/HEAD/${path}`).catch(() => null);
   if (source?.subpath) {
     const hit = await raw(`${source.subpath.replace(/\/$/, '')}/SKILL.md`);
-    if (hit) return hit;
+    if (hit.state !== 'absent') return hit;
   }
-  const paths = await fetchTree(repo);
-  const candidates = [entry.slug.toLowerCase(), ...skillSlugCandidates(row.catalog.id, row.catalog.title)];
-  const path = pickDocPathFromTree(paths, candidates) ?? (paths.includes('SKILL.md') ? 'SKILL.md' : null);
-  return path ? raw(path) : null;
+  const tree = await fetchTree(repo, fetchImpl);
+  if (tree.error) return { state: 'error', detail: tree.error };
+  const candidates = [row.entry.slug.toLowerCase(), ...skillSlugCandidates(row.catalog.id, row.catalog.title)];
+  const path = pickDocPathFromTree(tree.paths, candidates) ?? (tree.paths.includes('SKILL.md') ? 'SKILL.md' : null);
+  return path ? raw(path) : { state: 'absent' };
 }
 
 /**
  * Commercial signals for one board row, as a hold reason, or null when clean.
- * Unreadable docs are a hold too: a row we could not check is not cleared.
+ * See decideCommercialHold for why a failed fetch holds the row.
  */
-async function commercialHoldReason(row) {
+export async function commercialHoldReason(row, fetchImpl = fetch) {
   const repo = row.entry.repo ?? row.catalog.repo;
   if (!repo) return 'no GitHub repo, so README and SKILL.md could not be checked';
-  const [readme, skillMd] = await Promise.all([fetchReadme(repo), fetchSkillMd(repo, row, row.entry)]);
-  if (readme == null && skillMd == null) return 'README and SKILL.md could not be read';
-  const found = new Map();
-  for (const [label, text] of [['README', readme], ['SKILL.md', skillMd]]) {
-    if (!text) continue;
-    for (const { flag, evidence } of detectCommercialSignals(text)) {
-      if (!found.has(flag)) found.set(flag, `${flag} in ${label}: "${evidence}"`);
-    }
-  }
-  return found.size ? [...found.values()].join('; ') : null;
+  const [readme, skillMd] = await Promise.all([fetchReadme(repo, fetchImpl), fetchSkillMd(repo, row, fetchImpl)]);
+  return decideCommercialHold({ readme, skillMd });
 }
 
 /**
