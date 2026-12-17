@@ -6,9 +6,20 @@ import { Share2 } from "lucide-react";
 interface ShareButtonProps {
   title: string;
   url: string;
+  /** Replaces the default bordered-tile look, e.g. for an overlay on an image. */
+  className?: string;
+  iconClassName?: string;
 }
 
-export default function ShareButton({ title, url }: ShareButtonProps) {
+const defaultClassName =
+  "p-3 rounded-lg bg-background border border-card-border text-foreground hover:bg-accent-light transition-colors";
+
+export default function ShareButton({
+  title,
+  url,
+  className = defaultClassName,
+  iconClassName = "h-5 w-5",
+}: ShareButtonProps) {
   const [copied, setCopied] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -48,9 +59,9 @@ export default function ShareButton({ title, url }: ShareButtonProps) {
     <button
       onClick={handleShare}
       aria-label={copied ? "Link kopieret!" : "Del projekt"}
-      className="p-3 rounded-lg bg-background border border-card-border text-foreground hover:bg-accent-light transition-colors relative"
+      className={`${className} relative`}
     >
-      <Share2 className="h-5 w-5" />
+      <Share2 className={iconClassName} aria-hidden="true" />
       {copied && (
         <span className="absolute -top-8 left-1/2 -translate-x-1/2 text-xs font-semibold bg-foreground text-background px-2 py-1 rounded whitespace-nowrap pointer-events-none">
           Link kopieret!
