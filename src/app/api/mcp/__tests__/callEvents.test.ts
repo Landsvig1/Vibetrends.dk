@@ -161,10 +161,28 @@ describe("MCP call events", () => {
     expect(recorded()[0]).toMatchObject({ p_item_slug: "upvote_skill", p_path: "write", p_snippet: "rate_limited" });
   });
 
-  it("labels other methods and errors", async () => {
-    await POST(rpc({ jsonrpc: "2.0", id: 6, method: "resources/list" }));
+  it("labels truly unknown methods as other errors", async () => {
+    await POST(rpc({ jsonrpc: "2.0", id: 6, method: "logging/setLevel", params: { level: "info" } }));
     await flush();
     expect(recorded()[0]).toMatchObject({ p_item_type: "other", p_item_slug: null, p_snippet: "error" });
+  });
+
+  it("answers ping with an empty result and records it as ping", async () => {
+    const res = await POST(rpc({ jsonrpc: "2.0", id: 8, method: "ping" }));
+    expect(await res.json()).toMatchObject({ id: 8, result: {} });
+    await flush();
+    expect(recorded()[0]).toMatchObject({ p_item_type: "ping", p_snippet: "ok" });
+  });
+
+  it.each([
+    ["resources/list", { resources: [] }],
+    ["resources/templates/list", { resourceTemplates: [] }],
+    ["prompts/list", { prompts: [] }],
+  ])("answers %s with an empty list and records the method", async (method, result) => {
+    const res = await POST(rpc({ jsonrpc: "2.0", id: 9, method }));
+    expect(await res.json()).toMatchObject({ id: 9, result });
+    await flush();
+    expect(recorded()[0]).toMatchObject({ p_item_type: method, p_snippet: "ok" });
   });
 
   it("stores an unknown tool name as 'unknown', not the caller's text", async () => {

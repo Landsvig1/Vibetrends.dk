@@ -800,6 +800,14 @@ async function handleRpc(request: Request, call: CallInfo): Promise<Response> {
       return rpcResult(id, { tools: TOOLS });
     }
 
+    // Spec-required ping, and empty lists for the capabilities we do not
+    // offer: connectors probe these right after tools/list and treat a
+    // method-not-found error as a failed connection.
+    if (method === "ping") return rpcResult(id, {});
+    if (method === "resources/list") return rpcResult(id, { resources: [] });
+    if (method === "resources/templates/list") return rpcResult(id, { resourceTemplates: [] });
+    if (method === "prompts/list") return rpcResult(id, { prompts: [] });
+
     if (method === "tools/call") {
       const name = params?.name as string | undefined;
       const args = (params?.arguments as Record<string, unknown> | undefined) ?? {};
