@@ -73,6 +73,11 @@ export default function Footer({ hiddenHrefs = [] }: { hiddenHrefs?: string[] })
                   </Link>
                 </li>
                 <li>
+                  <a href="/feed.xml" className="text-sm text-text-secondary hover:text-foreground transition-colors">
+                    RSS-feed
+                  </a>
+                </li>
+                <li>
                   <Link href="/privacy" className="text-sm text-text-secondary hover:text-foreground transition-colors">
                     Privatlivspolitik
                   </Link>

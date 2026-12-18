@@ -18,4 +18,9 @@ describe("Footer", () => {
     expect(html).toContain('href="/skills"');
     expect(html).toContain('href="/about"');
   });
+
+  it("links the RSS feed", () => {
+    const html = renderToStaticMarkup(<Footer />);
+    expect(html).toContain('href="/feed.xml"');
+  });
 });
