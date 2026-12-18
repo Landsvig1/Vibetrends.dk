@@ -159,7 +159,7 @@ describe("parseManifest — untrusted input", () => {
     ]);
     expect(rendered).not.toContain("New Skills Metadata");
     expect(rendered).not.toContain("```json");
-    expect(parseManifest(rendered).newSkills).toEqual([]);
+    expect(parseManifest(rendered).newSkills).toBeUndefined();
   });
 });
 
