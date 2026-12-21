@@ -34,6 +34,20 @@ describe("/mcp/[slug] generateMetadata", () => {
     expect(meta.openGraph?.url).toBe("/mcp/aula-mcp");
   });
 
+  it("uses the Danish MCP-server suffix in the title", async () => {
+    getAgentBySlugMock.mockResolvedValue({
+      id: "a_1",
+      slug: "aula-mcp",
+      name: "aula-mcp",
+      category: "MCP Server",
+      description: "MCP-server til Aula.",
+    } as Awaited<ReturnType<typeof getAgentBySlug>>);
+
+    const meta = await generateMetadata({ params: Promise.resolve({ slug: "aula-mcp" }) });
+
+    expect(meta.title).toEqual({ absolute: "aula-mcp - MCP-server | vibetrends.dk" });
+  });
+
   it("emits no canonical for a row that is not an MCP server", async () => {
     getAgentBySlugMock.mockResolvedValue({
       id: "a_2",
