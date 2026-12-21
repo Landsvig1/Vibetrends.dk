@@ -2860,3 +2860,57 @@ describe("collections (provenance, never a grouping)", () => {
     expect(call.selectOpts).toMatchObject({ count: "exact", head: true });
   });
 });
+
+describe("getRelatedAgents", () => {
+  const row = (id: string, tags: string[], extra: Record<string, unknown> = {}) => ({
+    ...agentRow, id, slug: `slug-${id}`, name: `Tool ${id}`, tags, ...extra,
+  });
+
+  it("returns entries that share a tag, across CLI and MCP, excluding self", async () => {
+    state.publicHandler = () => ({
+      data: [
+        row("self", ["aula"], { category: "CLI" }),
+        row("mcp1", ["aula", "x"], { category: "MCP Server" }),
+        row("cli1", ["aula"], { category: "CLI" }),
+        row("none", ["unrelated"]),
+      ],
+      error: null,
+    });
+    const out = await db.getRelatedAgents("self", ["aula"]);
+    expect(out.map(a => a.id).sort()).toEqual(["cli1", "mcp1"]);
+  });
+
+  it("caps the result at 3, most shared tags first, then upvotes", async () => {
+    state.publicHandler = () => ({
+      data: [
+        row("a", ["t1"], { upvotes: 1 }),
+        row("b", ["t1", "t2"], { upvotes: 0 }),
+        row("c", ["t1"], { upvotes: 9 }),
+        row("d", ["t2"], { upvotes: 5 }),
+        row("e", ["t1", "t2"], { upvotes: 2 }),
+      ],
+      error: null,
+    });
+    const out = await db.getRelatedAgents("self", ["t1", "t2"]);
+    expect(out.map(a => a.id)).toEqual(["e", "b", "c"]);
+  });
+
+  it("applies the review gate and excludes hosts and self at query level", async () => {
+    state.publicHandler = () => ({ data: [], error: null });
+    await db.getRelatedAgents("self", ["aula"]);
+    const call = state.publicCalls.find(c => c.table === "agents")!;
+    expect(call.filters).toContainEqual(["eq", "review_state", "approved"]);
+    expect(call.filters).toContainEqual(["neq", "category", "Host"]);
+    expect(call.filters).toContainEqual(["neq", "id", "self"]);
+  });
+
+  it("skips the query when the entry has no tags", async () => {
+    expect(await db.getRelatedAgents("self", [])).toEqual([]);
+    expect(state.publicCalls).toHaveLength(0);
+  });
+
+  it("uses the broad agents-list tag so approvals invalidate it", async () => {
+    await db.getRelatedAgents("self", ["aula"]);
+    expect(state.cacheTagCalls.flat()).toContain("agents-list");
+  });
+});

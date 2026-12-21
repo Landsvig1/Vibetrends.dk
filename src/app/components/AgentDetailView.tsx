@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowLeft, Heart, Cpu, Terminal, User, Sparkles, Globe, ShieldCheck } from "lucide-react";
-import { Agent } from "@/lib/db";
+import { Suspense } from "react";
+import { Agent, getRelatedAgents } from "@/lib/db";
 import AgentActionSection from "./AgentActionSection";
 import ConnectBlock from "./ConnectBlock";
 import { jsonLdScript } from "@/lib/jsonLd";
@@ -15,6 +16,35 @@ const INSIGHT_DOT_COLORS = [
   "bg-accent-primary/40",
   "bg-accent-primary/25",
 ];
+
+// Up to 3 other approved CLI/MCP entries sharing a tag. Renders nothing when
+// there are none. Exported for unit testing.
+export async function RelatedTools({ agent }: { agent: Agent }) {
+  const related = await getRelatedAgents(agent.id, agent.tags, "da");
+  if (related.length === 0) return null;
+
+  return (
+    <section className="space-y-4" aria-labelledby="related-tools-heading">
+      <h3 id="related-tools-heading" className="text-lg font-bold text-foreground">
+        Relaterede tools
+      </h3>
+      <ul className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {related.map(r => (
+          <li key={r.id}>
+            <Link
+              href={`${r.category === "MCP Server" ? "/mcp" : "/cli"}/${r.slug}`}
+              className="block h-full p-4 rounded-xl glass-card border border-card-border hover:border-accent-primary/40 transition-colors space-y-1"
+            >
+              <span className="text-[10px] font-bold text-accent-primary uppercase tracking-widest">{r.category}</span>
+              <span className="block text-sm font-bold text-foreground">{r.name}</span>
+              <span className="block text-xs text-text-secondary line-clamp-2">{r.description}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 // Shared detail view for an Agent or an MCP server (same `agents` table shape).
 // `backHref` controls where the back link returns (/cli or /mcp).
@@ -95,9 +125,13 @@ export default function AgentDetailView({
 
             <div className="flex flex-wrap gap-2 relative z-10">
                {agent.tags.map(tag => (
-                 <span key={tag} className="px-3 py-1 rounded-full bg-background border border-card-border text-text-secondary text-xs font-mono">
+                 <Link
+                   key={tag}
+                   href={`${backHref}?q=${encodeURIComponent(tag)}`}
+                   className="px-3 py-1 rounded-full bg-background border border-card-border text-text-secondary text-xs font-mono hover:text-accent-primary hover:border-accent-primary/40 transition-colors"
+                 >
                    #{tag}
-                 </span>
+                 </Link>
                ))}
             </div>
 
@@ -151,6 +185,10 @@ export default function AgentDetailView({
               </div>
             </div>
           )}
+
+          <Suspense fallback={null}>
+            <RelatedTools agent={agent} />
+          </Suspense>
         </div>
 
         {/* Right: Actions & Stats. min-w-0 because a grid item defaults to
