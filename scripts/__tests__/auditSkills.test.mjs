@@ -520,6 +520,24 @@ describe('loadCatalog', () => {
   ])('throws on %s instead of emitting rows with no English text', async (_name, route, msg) => {
     await expect(load(route)).rejects.toThrow(msg);
   });
+
+  // A fetch that only ends when its signal aborts, like a stalled connection.
+  const hangs = (init) =>
+    new Promise((_resolve, reject) => {
+      if (!init?.signal) return; // no signal: never settles, the test times out
+      init.signal.addEventListener('abort', () => reject(init.signal.reason));
+    });
+
+  it.each([
+    ['GET /api/skills', () => (_url, init) => hangs(init)],
+    [
+      'POST /api/mcp',
+      () => (url, init) =>
+        url.endsWith('/api/skills') ? Promise.resolve({ ok: true, status: 200, json: async () => list }) : hangs(init),
+    ],
+  ])('rejects when %s stalls', async (_name, make) => {
+    await expect(loadCatalog(BASE, { fetchImpl: make(), timeoutMs: 50 })).rejects.toThrow();
+  }, 2000);
 });
 
 describe('LICENSE read failures', () => {

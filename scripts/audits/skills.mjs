@@ -641,15 +641,21 @@ export async function auditCatalog(rows, opts = {}) {
   return results;
 }
 
+const CATALOG_TIMEOUT_MS = 30000;
+
 /** /api/skills (Danish view) joined with the English text from the public MCP tool. */
-export async function loadCatalog(base, { fetchImpl = fetch } = {}) {
-  const listRes = await fetchImpl(`${base}/api/skills`, { headers: { 'user-agent': UA } });
+export async function loadCatalog(base, { fetchImpl = fetch, timeoutMs = CATALOG_TIMEOUT_MS } = {}) {
+  const listRes = await fetchImpl(`${base}/api/skills`, {
+    headers: { 'user-agent': UA },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   if (!listRes.ok) throw new Error(`GET /api/skills returned ${listRes.status}`);
   const rows = await listRes.json();
 
   const mcpRes = await fetchImpl(`${base}/api/mcp`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'user-agent': UA },
+    signal: AbortSignal.timeout(timeoutMs),
     body: JSON.stringify({
       jsonrpc: '2.0',
       id: 1,
