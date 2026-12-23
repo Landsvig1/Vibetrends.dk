@@ -1493,6 +1493,36 @@ export async function getAgentBySlug(slug: string, lang: 'da' | 'en' = 'da') {
   return mapAgent(data, lang);
 }
 
+/**
+ * Up to 3 other approved CLI/MCP entries sharing at least one tag with the
+ * given one, best overlap first. Filters in JS like getAgents (the catalog is
+ * small and PostgREST array-overlap adds grammar risk). Shares the broad
+ * 'agents-list' tag so a new approval refreshes it.
+ */
+export async function getRelatedAgents(id: string, tags: string[], lang: 'da' | 'en' = 'da') {
+  'use cache'
+  cacheLife('max')
+  cacheTag('agents-list', `agent-related-${id}`)
+
+  if (tags.length === 0) return [];
+
+  const { data, error } = await visibleOnly(supabasePublic.from('agents').select('*'), 'agents')
+    .neq('category', 'Host')
+    .neq('id', id);
+  if (error || !data) return [];
+
+  const wanted = new Set(tags.map(t => t.toLowerCase()));
+  return data
+    .map(a => ({
+      a,
+      shared: (a.tags || []).filter((t: string) => wanted.has(t.toLowerCase())).length,
+    }))
+    .filter(x => x.a.id !== id && x.shared > 0)
+    .sort((x, y) => y.shared - x.shared || (y.a.upvotes || 0) - (x.a.upvotes || 0))
+    .slice(0, 3)
+    .map(x => mapAgent(x.a, lang));
+}
+
 export async function upvoteAgent(id: string, actingAs?: ActingAs) {
   const { supabase, userId } = await resolveActor(actingAs);
 
