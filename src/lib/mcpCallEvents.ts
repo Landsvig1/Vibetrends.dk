@@ -9,7 +9,8 @@ import { getSupabaseServiceRole } from "@/lib/supabase-server";
  * (supabase/migrations/20261130100000_analytics_mcp_call_event.sql).
  *
  * Column mapping (one row per JSON-RPC request that passed the per-IP limit):
- *   item_type  -> method bucket: initialize | tools/list | tools/call | other
+ *   item_type  -> method bucket: initialize | tools/list | tools/call | ping |
+ *                 resources/list | resources/templates/list | prompts/list | other
  *   item_slug  -> tool name for tools/call, only if it is a known tool,
  *                 otherwise 'unknown'. Null for other methods.
  *   host_slug  -> client family: clientInfo.name from initialize params when
@@ -26,7 +27,17 @@ import { getSupabaseServiceRole } from "@/lib/supabase-server";
  * let a flood write rows the limit exists to stop) and JSON-RPC notifications.
  */
 
-export type McpMethodBucket = "initialize" | "tools/list" | "tools/call" | "other";
+const BUCKETED_METHODS = [
+  "initialize",
+  "tools/list",
+  "tools/call",
+  "ping",
+  "resources/list",
+  "resources/templates/list",
+  "prompts/list",
+] as const;
+
+export type McpMethodBucket = (typeof BUCKETED_METHODS)[number] | "other";
 export type McpOutcome = "ok" | "error" | "rate_limited";
 
 export interface McpCallEvent {
@@ -61,9 +72,7 @@ export function clientFamily(clientInfoName: unknown, userAgent: string | null):
 }
 
 export function methodBucket(method: unknown): McpMethodBucket {
-  return method === "initialize" || method === "tools/list" || method === "tools/call"
-    ? method
-    : "other";
+  return (BUCKETED_METHODS as readonly unknown[]).includes(method) ? (method as McpMethodBucket) : "other";
 }
 
 /** Daily-rotating pseudonym for the caller. Null if the salt is missing. */

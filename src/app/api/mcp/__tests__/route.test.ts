@@ -297,7 +297,7 @@ describe("POST /api/mcp (JSON-RPC core & discovery)", () => {
   });
 
   it("an unknown method returns method-not-found (-32601)", async () => {
-    const res = await POST(rpc({ jsonrpc: "2.0", id: 50, method: "resources/list" }));
+    const res = await POST(rpc({ jsonrpc: "2.0", id: 50, method: "logging/setLevel" }));
     const body = await res.json();
     expect(body.error.code).toBe(-32601);
   });
