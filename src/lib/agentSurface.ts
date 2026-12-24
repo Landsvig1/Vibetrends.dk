@@ -9,8 +9,8 @@
  *
  * Every string here is a live, verified surface, not a claim:
  *   - each `apiPath` is an existing read route (see src/app/api/*)
- *   - `MCP_ENDPOINT` answers JSON-RPC 2.0 on POST (initialize / tools/list /
- *     tools/call) and returns its tool list on a plain GET
+ *   - `MCP_ENDPOINT` answers JSON-RPC 2.0 on POST (initialize or
+ *     server/discover / tools/list / tools/call) and returns its tool list on a plain GET
  *   - `MCP_ADD_COMMAND` is the Claude Code CLI's documented HTTP-transport form
  *     (`claude mcp add --transport http <name> <url>`)
  *

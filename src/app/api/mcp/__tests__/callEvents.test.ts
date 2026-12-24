@@ -110,6 +110,22 @@ describe("MCP call events", () => {
     ]);
   });
 
+  it("records server/discover with the client name from _meta", async () => {
+    const meta = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {},
+      "io.modelcontextprotocol/clientInfo": { name: "Claude Code", version: "3" },
+    };
+    await POST(
+      rpc(
+        { jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: meta } },
+        { "mcp-protocol-version": "2026-07-28", "mcp-method": "server/discover" },
+      ),
+    );
+    await flush();
+    expect(recorded()[0]).toMatchObject({ p_item_type: "server/discover", p_host_slug: "claude-code", p_snippet: "ok" });
+  });
+
   it("records tools/list with a User-Agent family when there is no clientInfo", async () => {
     await POST(rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { "user-agent": "python-httpx/0.27.0" }));
     await flush();

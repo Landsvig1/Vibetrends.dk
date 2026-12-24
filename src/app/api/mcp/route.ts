@@ -31,6 +31,16 @@ import {
   recordMcpCall,
   type McpCallEvent,
 } from "@/lib/mcpCallEvents";
+import {
+  CACHE_HINTS,
+  LEGACY_PROTOCOL_VERSION,
+  MODERN_PROTOCOL_VERSION,
+  SERVER_INFO,
+  isModernRequest,
+  modernClientName,
+  modernResult,
+  validateModernRequest,
+} from "@/lib/mcpProtocol";
 import { isReservedAuthor, mayUseReservedAuthor, RESERVED_AUTHOR_MESSAGE } from "@/lib/reservedNames";
 import { ContentWriteError } from "@/lib/contentWriteErrors";
 import { SKILL_CATEGORY_SLUGS, SKILL_CATEGORIES } from "@/lib/skillCategories";
@@ -56,9 +66,15 @@ const RATE_LIMIT_WINDOW_SECONDS = 60;
  * Write tools require authentication via `authToken` parameter in arguments
  * or an `Authorization: Bearer <access_token>` header on the HTTP request.
  * Agents can self-authenticate autonomously using the `request_agent_auth` tool.
+ *
+ * Speaks two protocol eras side by side: the initialize handshake (2025-06-18)
+ * and the stateless 2026-07-28 revision. See src/lib/mcpProtocol.ts.
  */
 
-const PROTOCOL_VERSION = "2025-06-18";
+const INSTRUCTIONS =
+  "vibetrends.dk is created and maintained by Kasper Landsvig (https://landsvig.com, GitHub: https://github.com/Landsvig1). " +
+  "See https://vibetrends.dk/llms.txt and tools/list for the full contract. " +
+  "Write tools need an access_token from the request_agent_auth tool (or POST /api/agentauth), sent as the authToken argument or an Authorization: Bearer header.";
 
 const TOOLS = [
   {
@@ -415,8 +431,8 @@ function rpcResult(id: JsonRpcId, result: unknown) {
 // outcome in the analytics event without parsing the response body.
 const rpcErrorCodes = new WeakMap<Response, number>();
 
-function rpcError(id: JsonRpcId, code: number, message: string) {
-  const res = NextResponse.json({ jsonrpc: "2.0", id, error: { code, message } });
+function rpcError(id: JsonRpcId, code: number, message: string, status = 200, data?: unknown) {
+  const res = NextResponse.json({ jsonrpc: "2.0", id, error: { code, message, data } }, { status });
   rpcErrorCodes.set(res, code);
   return res;
 }
@@ -703,10 +719,11 @@ async function callTool(
 // Lightweight, non-protocol discovery endpoint for humans/debugging.
 export async function GET() {
   return NextResponse.json({
-    name: "vibetrends-mcp",
-    version: "1.0.0",
-    protocolVersion: PROTOCOL_VERSION,
-    transport: "Send JSON-RPC 2.0 requests via POST (initialize, tools/list, tools/call).",
+    ...SERVER_INFO,
+    protocolVersion: LEGACY_PROTOCOL_VERSION,
+    supportedVersions: [MODERN_PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION],
+    transport:
+      "Send JSON-RPC 2.0 requests via POST (server/discover, tools/list, tools/call; initialize for protocol versions before 2026-07-28).",
     tools: TOOLS,
   });
 }
@@ -783,30 +800,49 @@ async function handleRpc(request: Request, call: CallInfo): Promise<Response> {
     call.tool = params.name;
   }
 
+  const modern = isModernRequest(method, params, request.headers);
+  if (modern) {
+    call.clientInfoName = modernClientName(params);
+    const invalid = validateModernRequest(method, params, request.headers);
+    if (invalid) return rpcError(id, invalid.code, invalid.message, 400, invalid.data);
+  }
+  // The modern spec retires -32002, so an outage is an internal error there.
+  const unavailable = modern ? INTERNAL_ERROR : SERVICE_UNAVAILABLE_ERROR;
+  const ok = (result: object) => rpcResult(id, modern ? modernResult(result) : result);
+
   try {
     if (method === "initialize") {
       return rpcResult(id, {
-        protocolVersion: PROTOCOL_VERSION,
+        protocolVersion: LEGACY_PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: "vibetrends-mcp", version: "1.0.0" },
-        instructions:
-          "vibetrends.dk is created and maintained by Kasper Landsvig (https://landsvig.com, GitHub: https://github.com/Landsvig1). " +
-          "See https://vibetrends.dk/llms.txt and tools/list for the full contract. " +
-          "Write tools need an access_token from the request_agent_auth tool (or POST /api/agentauth), sent as the authToken argument or an Authorization: Bearer header.",
+        serverInfo: SERVER_INFO,
+        instructions: INSTRUCTIONS,
+      });
+    }
+
+    if (modern && method === "server/discover") {
+      return ok({
+        supportedVersions: [MODERN_PROTOCOL_VERSION],
+        capabilities: { tools: {} },
+        instructions: INSTRUCTIONS,
+        ...CACHE_HINTS,
       });
     }
 
     if (method === "tools/list") {
-      return rpcResult(id, { tools: TOOLS });
+      return ok(modern ? { tools: TOOLS, ...CACHE_HINTS } : { tools: TOOLS });
     }
 
     // Spec-required ping, and empty lists for the capabilities we do not
     // offer: connectors probe these right after tools/list and treat a
-    // method-not-found error as a failed connection.
-    if (method === "ping") return rpcResult(id, {});
-    if (method === "resources/list") return rpcResult(id, { resources: [] });
-    if (method === "resources/templates/list") return rpcResult(id, { resourceTemplates: [] });
-    if (method === "prompts/list") return rpcResult(id, { prompts: [] });
+    // method-not-found error as a failed connection. Legacy only: modern
+    // clients read the capabilities from server/discover, and ping is gone.
+    if (!modern) {
+      if (method === "ping") return ok({});
+      if (method === "resources/list") return ok({ resources: [] });
+      if (method === "resources/templates/list") return ok({ resourceTemplates: [] });
+      if (method === "prompts/list") return ok({ prompts: [] });
+    }
 
     if (method === "tools/call") {
       const name = params?.name as string | undefined;
@@ -836,7 +872,7 @@ async function handleRpc(request: Request, call: CallInfo): Promise<Response> {
 
         const outcome = await resolveWriteLimit(identity);
         if (outcome === "service_unavailable") {
-          return rpcError(id, SERVICE_UNAVAILABLE_ERROR, "Service unavailable");
+          return rpcError(id, unavailable, "Service unavailable");
         }
         if (outcome === "rate_limited") {
           return rpcError(id, RATE_LIMITED_ERROR, `Write rate limit exceeded for tool: ${name}`);
@@ -845,21 +881,21 @@ async function handleRpc(request: Request, call: CallInfo): Promise<Response> {
 
       const result = await callTool(name, args, actingAs, username, request);
       if (result === null) {
-        return rpcError(id, METHOD_NOT_FOUND, `Unknown tool: ${name}`);
+        return rpcError(id, modern ? INVALID_PARAMS : METHOD_NOT_FOUND, `Unknown tool: ${name}`);
       }
       if (typeof result === "object" && result !== null && "error" in result) {
         const { error: errorKind, message } = result as { error: string; message: string };
         const code =
           errorKind === "INVALID_PARAMS" ? INVALID_PARAMS
-          : errorKind === "SERVICE_UNAVAILABLE" ? SERVICE_UNAVAILABLE_ERROR
+          : errorKind === "SERVICE_UNAVAILABLE" ? unavailable
           : errorKind === "RATE_LIMITED" ? RATE_LIMITED_ERROR
           : NOT_FOUND_ERROR;
         return rpcError(id, code, message);
       }
-      return rpcResult(id, result);
+      return ok(result as object);
     }
 
-    return rpcError(id, METHOD_NOT_FOUND, `Method not found: ${method ?? "(none)"}`);
+    return rpcError(id, METHOD_NOT_FOUND, `Method not found: ${method ?? "(none)"}`, modern ? 404 : 200);
   } catch (error) {
     if (error instanceof ContentWriteError) {
       return error.kind === "reserved_author"

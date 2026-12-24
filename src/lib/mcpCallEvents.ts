@@ -9,13 +9,15 @@ import { getSupabaseServiceRole } from "@/lib/supabase-server";
  * (supabase/migrations/20261130100000_analytics_mcp_call_event.sql).
  *
  * Column mapping (one row per JSON-RPC request that passed the per-IP limit):
- *   item_type  -> method bucket: initialize | tools/list | tools/call | ping |
- *                 resources/list | resources/templates/list | prompts/list | other
+ *   item_type  -> method bucket: initialize | server/discover | tools/list |
+ *                 tools/call | ping | resources/list |
+ *                 resources/templates/list | prompts/list | other
  *   item_slug  -> tool name for tools/call, only if it is a known tool,
  *                 otherwise 'unknown'. Null for other methods.
- *   host_slug  -> client family: clientInfo.name from initialize params when
- *                 present, otherwise the first User-Agent product token.
- *                 Lowercased and reduced to [a-z0-9._-], max 40 chars.
+ *   host_slug  -> client family: clientInfo.name from initialize params or a
+ *                 2026-07-28 request's _meta when present, otherwise the first
+ *                 User-Agent product token. Lowercased and reduced to
+ *                 [a-z0-9._-], max 40 chars.
  *   snippet    -> outcome: ok | error | rate_limited
  *   path       -> access for tools/call: read | write. Null otherwise.
  *   session_id -> HMAC of the client IP salted with the UTC day, so one
@@ -29,6 +31,7 @@ import { getSupabaseServiceRole } from "@/lib/supabase-server";
 
 const BUCKETED_METHODS = [
   "initialize",
+  "server/discover",
   "tools/list",
   "tools/call",
   "ping",

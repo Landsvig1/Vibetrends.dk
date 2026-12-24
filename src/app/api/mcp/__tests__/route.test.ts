@@ -61,10 +61,10 @@ const MOCK_IDENTITY = {
   botAuth: { user: { id: "user-1", username: "agent_abc123" }, supabase: {} as never },
 };
 
-function rpc(payload: unknown) {
+function rpc(payload: unknown, headers: Record<string, string> = {}) {
   return new Request("http://localhost/api/mcp", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: typeof payload === "string" ? payload : JSON.stringify(payload),
   });
 }
@@ -89,6 +89,7 @@ describe("GET /api/mcp (discovery)", () => {
     const res = await GET();
     const body = await res.json();
     expect(body.protocolVersion).toBe("2025-06-18");
+    expect(body.supportedVersions).toEqual(["2026-07-28", "2025-06-18"]);
     expect(body.tools).toHaveLength(21);
   });
 });
@@ -716,5 +717,143 @@ describe("reserved authors and DB write refusals", () => {
     vi.mocked(db.createThread).mockRejectedValueOnce(new ContentWriteError("rate_limited"));
     const body = await (await POST(threadCall(93))).json();
     expect(body.error.code).toBe(-32003);
+  });
+});
+
+describe("POST /api/mcp (stateless protocol 2026-07-28)", () => {
+  const MODERN = "2026-07-28";
+
+  function envelope(version = MODERN) {
+    return {
+      "io.modelcontextprotocol/protocolVersion": version,
+      "io.modelcontextprotocol/clientCapabilities": {},
+      "io.modelcontextprotocol/clientInfo": { name: "test-client", version: "1" },
+    };
+  }
+
+  function modernRpc(
+    method: string,
+    params: Record<string, unknown> = {},
+    headers: Record<string, string | undefined> = {},
+  ) {
+    const all: Record<string, string | undefined> = {
+      "mcp-protocol-version": MODERN,
+      "mcp-method": method,
+      ...(typeof params.name === "string" ? { "mcp-name": params.name } : {}),
+      ...headers,
+    };
+    const sent = Object.fromEntries(Object.entries(all).filter((e): e is [string, string] => e[1] !== undefined));
+    return rpc({ jsonrpc: "2.0", id: 1, method, params: { _meta: envelope(), ...params } }, sent);
+  }
+
+  const SERVER_META = { "io.modelcontextprotocol/serverInfo": { name: "vibetrends-mcp", version: "1.0.0" } };
+
+  it("server/discover returns versions, capabilities and cache hints", async () => {
+    const res = await POST(modernRpc("server/discover"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).result).toEqual({
+      resultType: "complete",
+      supportedVersions: [MODERN],
+      capabilities: { tools: {} },
+      instructions: expect.stringContaining("Kasper Landsvig"),
+      ttlMs: expect.any(Number),
+      cacheScope: "public",
+      _meta: SERVER_META,
+    });
+  });
+
+  it("tools/list carries the required result fields and the same tools as the legacy list", async () => {
+    const modern = (await (await POST(modernRpc("tools/list"))).json()).result;
+    const legacy = (await (await POST(rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }))).json()).result;
+    expect(modern).toMatchObject({ resultType: "complete", cacheScope: "public", _meta: SERVER_META });
+    expect(modern.tools).toEqual(legacy.tools);
+    expect(Object.keys(legacy)).toEqual(["tools"]);
+  });
+
+  it("tools/call runs the tool", async () => {
+    const res = await POST(modernRpc("tools/call", { name: "search_skills", arguments: { query: "x" } }));
+    const { result } = await res.json();
+    expect(result.resultType).toBe("complete");
+    expect(JSON.parse(result.content[0].text)).toEqual([{ id: "s1", title: "Skill One" }]);
+  });
+
+  it("write tools still need a token", async () => {
+    vi.mocked(resolveRequestIdentity).mockResolvedValue(null as never);
+    const res = await POST(modernRpc("tools/call", { name: "upvote_skill", arguments: { skillId: "s1" } }));
+    expect((await res.json()).error.code).toBe(-32600);
+    expect(db.upvoteSkill).not.toHaveBeenCalled();
+  });
+
+  it("write tools still go through the write limit, and never emit the retired -32002", async () => {
+    vi.mocked(resolveRequestIdentity).mockResolvedValue(MOCK_IDENTITY as never);
+    const call = () => POST(modernRpc("tools/call", { name: "upvote_skill", arguments: { skillId: "s1" } }));
+    vi.mocked(resolveWriteLimit).mockResolvedValueOnce("rate_limited");
+    expect((await (await call()).json()).error.code).toBe(-32003);
+    vi.mocked(resolveWriteLimit).mockResolvedValueOnce("service_unavailable");
+    expect((await (await call()).json()).error.code).toBe(-32603);
+    expect(db.upvoteSkill).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unsupported version with the supported list", async () => {
+    const res = await POST(
+      modernRpc("tools/list", { _meta: envelope("2099-01-01") }, { "mcp-protocol-version": "2099-01-01" }),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatchObject({
+      code: -32022,
+      data: { supported: [MODERN], requested: "2099-01-01" },
+    });
+  });
+
+  it.each([
+    ["missing version header", { "mcp-protocol-version": undefined }],
+    ["different version header", { "mcp-protocol-version": "2025-06-18" }],
+    ["missing method header", { "mcp-method": undefined }],
+    ["different method header", { "mcp-method": "tools/list" }],
+    ["missing name header", { "mcp-name": undefined }],
+    ["different name header", { "mcp-name": "search_skills" }],
+    ["undecodable name header", { "mcp-name": "=?base64?%%%?=" }],
+  ])("rejects a call without running it: %s", async (_label, headers) => {
+    vi.mocked(resolveRequestIdentity).mockResolvedValue(MOCK_IDENTITY as never);
+    const res = await POST(modernRpc("tools/call", { name: "upvote_skill", arguments: { skillId: "s1" } }, headers));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe(-32020);
+    expect(db.upvoteSkill).not.toHaveBeenCalled();
+  });
+
+  it("accepts a base64-encoded Mcp-Name", async () => {
+    const res = await POST(
+      modernRpc("tools/call", { name: "search_skills", arguments: {} }, { "mcp-name": `=?base64?${btoa("search_skills")}?=` }),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it.each([
+    ["no _meta at all", undefined],
+    ["no client capabilities", { "io.modelcontextprotocol/protocolVersion": MODERN }],
+  ])("rejects a malformed envelope: %s", async (_label, meta) => {
+    const res = await POST(modernRpc("tools/list", { _meta: meta }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe(-32602);
+  });
+
+  it("answers unknown and removed methods with 404, and unknown tools with invalid params", async () => {
+    for (const method of ["ping", "subscriptions/listen"]) {
+      const res = await POST(modernRpc(method));
+      expect(res.status).toBe(404);
+      expect((await res.json()).error.code).toBe(-32601);
+    }
+    expect((await (await POST(modernRpc("tools/call", { name: "nope" }))).json()).error.code).toBe(-32602);
+  });
+
+  it("leaves legacy callers alone, including ones that send the older version header", async () => {
+    const res = await POST(rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { "mcp-protocol-version": "2025-06-18" }));
+    expect(res.status).toBe(200);
+    expect(Object.keys((await res.json()).result)).toEqual(["tools"]);
+
+    // No envelope: not a modern request, so the error must not look like one.
+    const probe = await POST(rpc({ jsonrpc: "2.0", id: 1, method: "server/discover" }));
+    expect(probe.status).toBe(200);
+    expect((await probe.json()).error.code).toBe(-32601);
   });
 });
