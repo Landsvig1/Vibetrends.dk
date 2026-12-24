@@ -266,6 +266,14 @@ describe("clientFamily", () => {
     expect(clientFamily("x".repeat(100), null)).toHaveLength(40);
   });
 
+  it("reads only the start of a very long name", () => {
+    const long = `client${"-".repeat(50_000)}x`;
+    const start = performance.now();
+    expect(clientFamily(long, null)).toBe("client");
+    expect(clientFamily(undefined, long)).toBe("client");
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+
   it("falls back to a coarse User-Agent family", () => {
     expect(clientFamily(undefined, "Mozilla/5.0 (Macintosh)")).toBe("browser");
     expect(clientFamily(undefined, "claude-code/2.1.0 (cli)")).toBe("claude-code");
