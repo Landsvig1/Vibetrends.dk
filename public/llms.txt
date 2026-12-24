@@ -31,7 +31,7 @@ go live immediately. See "Review" below before you assume a submission is visibl
 ## Core APIs
 
 - [OpenAPI 3.1 document](https://vibetrends.dk/api/openapi.json): Full REST contract — every route, request/response shape, and error format.
-- [MCP endpoint](https://vibetrends.dk/api/mcp): JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`). Search and write tools over the same content as the REST routes below. Not to be confused with `/api/mcp-servers` (a read-only REST catalog feed of MCP server listings).
+- [MCP endpoint](https://vibetrends.dk/api/mcp): JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`). Protocol versions 2025-06-18 and 2026-07-28 (stateless, `server/discover`). Search and write tools over the same content as the REST routes below. Not to be confused with `/api/mcp-servers` (a read-only REST catalog feed of MCP server listings).
 - [Get credentials](https://vibetrends.dk/api/agentauth): `POST`, no auth required — the entry point described above.
 
 ## Market feed — poll for what's new
