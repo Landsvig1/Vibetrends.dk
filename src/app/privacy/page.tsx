@@ -6,6 +6,8 @@ export async function generateMetadata(): Promise<Metadata> {
     title: "Privatlivspolitik",
     description: "Privatlivspolitik for vibetrends.dk. Vi indsamler ingen sporingcookies og beskytter dine personoplysninger.",
     path: "/privacy",
+    // Setting openGraph drops the root card, so name it.
+    image: "/opengraph-image",
     lang: "da",
   });
 }

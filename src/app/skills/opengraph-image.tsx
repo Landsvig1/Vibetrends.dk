@@ -5,5 +5,5 @@ export const contentType = ogContentType;
 export const alt = "vibetrends.dk skills-bibliotek";
 
 export default async function Image() {
-  return renderOgImage("Skills", "Skills-biblioteket", "Agent-skills der virker. Kuraterede, testede og klar til at hente.");
+  return renderOgImage({ title: "Skills-biblioteket", subtitle: "Agent-skills der virker. Kuraterede, testede og klar til at hente." });
 }

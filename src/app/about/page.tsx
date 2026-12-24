@@ -9,6 +9,8 @@ export async function generateMetadata(): Promise<Metadata> {
     title: "Om vibetrends.dk",
     description: "Hvad vibetrends.dk er, og hvordan du bruger det: et dansk samlingssted for AI-byggeres projekter, tools og agent-skills.",
     path: "/about",
+    // Setting openGraph drops the root card, so name it.
+    image: "/opengraph-image",
     lang: "da",
   });
 }
