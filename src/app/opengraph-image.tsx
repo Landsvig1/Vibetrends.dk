@@ -5,9 +5,8 @@ export const contentType = ogContentType;
 export const alt = "vibetrends.dk: AI-tools til dig og dine agenter";
 
 export default async function Image() {
-  return renderOgImage(
-    "Hub",
-    "Gode AI-tools. Selv agenter henter dem her.",
-    "Skills, MCP-servere og CLI-tools der virker. Verdens bedste, plus dem kun Danmark har."
-  );
+  return renderOgImage({
+    title: "Gode AI-tools. Selv agenter henter dem her.",
+    subtitle: "Skills, MCP-servere og CLI-tools der virker.",
+  });
 }

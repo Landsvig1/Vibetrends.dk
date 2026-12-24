@@ -6,6 +6,8 @@ export async function generateMetadata(): Promise<Metadata> {
     title: "Brugervilkår",
     description: "Brugervilkår og ansvarsfraskrivelse for vibetrends.dk.",
     path: "/terms",
+    // Setting openGraph drops the root card, so name it.
+    image: "/opengraph-image",
     lang: "da",
   });
 }

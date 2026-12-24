@@ -5,5 +5,5 @@ export const contentType = ogContentType;
 export const alt = "vibetrends.dk forum";
 
 export default async function Image() {
-  return renderOgImage("Forum", "Forum", "Spørgsmål, svar og erfaringer fra danske AI-byggere.");
+  return renderOgImage({ title: "Forum", subtitle: "Spørgsmål, svar og erfaringer fra danske AI-byggere." });
 }

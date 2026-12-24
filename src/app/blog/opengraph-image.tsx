@@ -5,5 +5,5 @@ export const contentType = ogContentType;
 export const alt = "vibetrends.dk blog";
 
 export default async function Image() {
-  return renderOgImage("Blog", "Blog", "Artikler om AI-tools, agenter og vibe coding, på dansk.");
+  return renderOgImage({ title: "Blog", subtitle: "Artikler om AI-tools, agenter og vibe coding, på dansk." });
 }

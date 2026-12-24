@@ -8,5 +8,10 @@ export const alt = "vibetrends.dk showcase project";
 export default async function Image({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const project = await getProjectBySlug(slug);
-  return renderOgImage("Showcase", project?.title ?? "vibetrends.dk", project?.description);
+  return renderOgImage({
+    label: "Vibe",
+    title: project?.title ?? "vibetrends.dk",
+    subtitle: project?.description,
+    imageUrl: project?.imageUrl,
+  });
 }
