@@ -53,9 +53,13 @@ export interface McpCallEvent {
 }
 
 const FAMILY_MAX = 40;
+// Names are self-reported and can be any length; only the start is read.
+const FAMILY_INPUT_MAX = 200;
 
 function slugFamily(raw: string): string | null {
   const slug = raw
+    .trim()
+    .slice(0, FAMILY_INPUT_MAX)
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
