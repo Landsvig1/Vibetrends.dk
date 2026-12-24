@@ -5,6 +5,7 @@ import { Copy, CheckCircle, Terminal, Cpu } from "lucide-react";
 import { track } from "@vercel/analytics";
 import { HOSTS, type FeedTypeSlug } from "@/lib/feedTypes";
 import { buildConnectRecipe, type ConnectItem } from "@/lib/connect";
+import { skillInstallCommand } from "@/lib/skillInstall";
 import { slugify } from "@/lib/slug";
 import { recordAnalyticsEvent } from "@/lib/analyticsEvents";
 
@@ -132,9 +133,8 @@ export default function ConnectBlock({
 
   // Pure, simple INSTALLATION block for skills: no terminal icon, no agent badges, just easy install (/distill)
   if (feedType === "skills") {
-    const cloneUrl = (item.githubUrl && /^https:\/\/github\.com\//i.test(item.githubUrl) ? item.githubUrl : undefined)
-      ?? (item.source && /^https:\/\/github\.com\//i.test(item.source) ? item.source : undefined);
-    const installCmd = item.installCommand?.trim() || (cloneUrl ? `git clone ${cloneUrl}` : null);
+    const installCmd =
+      item.installCommand?.trim() || (skillInstallCommand(item.githubUrl) ?? skillInstallCommand(item.source));
 
     return (
       <div

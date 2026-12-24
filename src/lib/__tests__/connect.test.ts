@@ -112,10 +112,16 @@ describe("buildConnectRecipe", () => {
     expect(r.steps.join(" ")).toContain("https://skills.sh/x");
   });
 
-  it("only emits a git clone command for a trusted https github.com URL — on every host", () => {
+  it("only emits an install command for a trusted https github.com URL — on every host", () => {
     for (const host of ["claude-code", "cursor", "gemini-cli"] as const) {
       const gh = buildConnectRecipe("skills", { name: "GH Skill", githubUrl: "https://github.com/x/y" }, host);
       expect(gh.command).toBe("git clone https://github.com/x/y");
+
+      // git cannot clone a folder of a repo, so that form uses the skills CLI.
+      const folder = "https://github.com/x/y/tree/main/skills/z";
+      expect(buildConnectRecipe("skills", { name: "Z", githubUrl: folder }, host).command).toBe(
+        `npx skills add ${folder}`,
+      );
 
       // A well-formed but non-github URL must NOT become a copyable clone
       // command for ANY host (the guard is uniform, not claude-code-only).

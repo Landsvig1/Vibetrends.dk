@@ -10,10 +10,13 @@ const ROUTE_FILES_UNDER_TEST = [
   "/api/forum/{id}/upvote",
   "/api/forum/{id}/replies/{replyId}/upvote",
   "/api/skills",
+  "/api/skills/{id}/upvote",
   "/api/vibes",
+  "/api/vibes/{id}/upvote",
   "/api/cli",
   "/api/mcp-servers",
   "/api/agents",
+  "/api/agents/{id}/upvote",
   "/api/health",
 ];
 
