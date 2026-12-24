@@ -159,15 +159,15 @@ describe('auditCatalog', () => {
     expect(r.reasons[0]).toMatch(/names other\/repo, not acme\/skills/);
   });
 
-  it('marks the git clone of a /tree/ URL as systemic without changing status', async () => {
+  it('reports the skills CLI command for a /tree/ URL, with nothing systemic', async () => {
     const { fetchImpl } = mockFetch({
       'https://api.github.com/repos/acme/skills': { body: { full_name: 'acme/skills', archived: false, default_branch: 'main' } },
       'https://raw.githubusercontent.com/acme/skills/main/demo-skill/SKILL.md': { body: SKILL_MD },
     });
     const [r] = await auditCatalog([row()], opts(fetchImpl));
     expect(r.status).toBe('ok');
-    expect(r.install).toBe('git clone https://github.com/acme/skills/tree/main/demo-skill');
-    expect(r.systemic).toHaveLength(1);
+    expect(r.install).toBe('npx skills add https://github.com/acme/skills/tree/main/demo-skill');
+    expect(r.systemic).toEqual([]);
   });
 });
 

@@ -34,8 +34,8 @@
  * status: proposing a credit is the routine's call, verified by a stronger model.
  *
  * `systemic[]` carries problems that come from the page template rather than
- * the row (today: the detail page renders `git clone <github_url>`, which git
- * cannot clone when the URL names a /tree/ subdirectory). They do not change
+ * the row (it guards against the detail page rendering `git clone` for a
+ * /tree/ subdirectory URL, which git cannot clone). They do not change
  * the row's status; the routine reports them once, aggregated.
  *
  * GitHub budget: one `GET /repos/{owner}/{repo}` per distinct repo, one
@@ -63,6 +63,7 @@ import { pathToFileURL } from 'node:url';
 import { parseAuditState, parseStateArgs, planRun, renderAuditState } from './state.mjs';
 import { guardedFetch } from './net.mjs';
 import { parseInstallTarget } from '../check-submission-urls.mjs';
+import { skillInstallCommand } from '../../src/lib/skillInstall.ts';
 import { parseGithubDocSource, skillSlugCandidates, pickDocPathFromTree } from '../../src/lib/githubDocSource.ts';
 
 const DEFAULT_BASE = 'https://vibetrends.dk';
@@ -105,7 +106,7 @@ export function parseFrontmatter(markdown) {
 
 /** What the skill detail page renders as the install line (ConnectBlock). */
 export function renderedInstallSnippet(githubUrl) {
-  return githubUrl && /^https:\/\/github\.com\//i.test(githubUrl) ? `git clone ${githubUrl}` : null;
+  return skillInstallCommand(githubUrl);
 }
 
 /** Inline-code commands in the description that install something. */
@@ -473,7 +474,7 @@ export async function auditRow(row, ctx) {
   const snippet = renderedInstallSnippet(row.githubUrl);
   const source = parseGithubDocSource(row.githubUrl);
 
-  if (snippet && source?.subpath) {
+  if (snippet?.startsWith('git clone ') && source?.subpath) {
     systemic.push('detail page install snippet runs git clone on a /tree/ subdirectory URL, which git cannot clone');
   }
 

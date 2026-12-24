@@ -15,6 +15,7 @@
  */
 
 import { HOST_SLUGS, getHost, type FeedTypeSlug, type HostSlug } from "./feedTypes";
+import { skillInstallCommand } from "./skillInstall";
 
 export type Lang = "da" | "en";
 
@@ -43,16 +44,6 @@ export interface ConnectRecipe {
 
 function isKnownHost(host: string): host is HostSlug {
   return (HOST_SLUGS as readonly string[]).includes(host);
-}
-
-/**
- * Only emit a copyable `git clone` command for a trusted https github.com URL.
- * A well-formed but attacker-controlled URL (typosquat, git remote-helper form)
- * must not be presented as a one-click clone command; such items fall back to
- * link-only manual steps. Applied uniformly across all hosts.
- */
-function safeCloneUrl(url?: string): string | undefined {
-  return url && /^https:\/\/github\.com\//i.test(url) ? url : undefined;
 }
 
 /** Stable, config-key-safe identifier derived from the item name. */
@@ -255,9 +246,8 @@ function skillRecipe(item: ConnectItem, host: HostSlug, hostName: string, lang: 
   const ref = item.githubUrl || item.source;
   if (!ref) return fallbackRecipe(item, host, hostName, lang);
 
-  // Guard the clone URL once and reuse it across every host branch.
-  const cloneUrl = safeCloneUrl(item.githubUrl);
-  const command = cloneUrl ? `git clone ${cloneUrl}` : undefined;
+  // Guarded once and reused across every host branch.
+  const command = skillInstallCommand(item.githubUrl) ?? undefined;
 
   if (host === "claude-code") {
     return {

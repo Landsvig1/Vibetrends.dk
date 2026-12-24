@@ -214,6 +214,20 @@ const OPENAPI_DOCUMENT = {
         },
       },
     },
+    "/api/vibes/{id}/upvote": {
+      post: {
+        summary: "Upvote a showcase project",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          "200": { description: "OK" },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "404": { $ref: "#/components/responses/NotFound" },
+          "429": { $ref: "#/components/responses/TooManyRequests" },
+          "503": { $ref: "#/components/responses/ServiceUnavailable" },
+        },
+      },
+    },
     "/api/skills": {
       get: { summary: "List skills", parameters: [{ name: "search", in: "query", schema: { type: "string" } }, { name: "category", in: "query", schema: { type: "string" } }, { name: "view", in: "query", schema: { type: "string", enum: ["danish", "hot", "trending"] }, description: "danish, or hot (the current weekly ranking merged from external sources that publish an order). trending is a deprecated alias for hot." }], responses: { "200": { description: "OK. Skills imported from a repo holding several skills also carry collectionSlug and collectionTitle. That is provenance, not grouping: each skill remains its own independently installable entry, and no view groups by collection." } } },
       post: {
@@ -245,6 +259,20 @@ const OPENAPI_DOCUMENT = {
           "400": { $ref: "#/components/responses/BadRequest" },
           "401": { $ref: "#/components/responses/Unauthorized" },
           "403": { $ref: "#/components/responses/Forbidden" },
+          "429": { $ref: "#/components/responses/TooManyRequests" },
+          "503": { $ref: "#/components/responses/ServiceUnavailable" },
+        },
+      },
+    },
+    "/api/skills/{id}/upvote": {
+      post: {
+        summary: "Upvote a skill",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          "200": { description: "OK" },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "404": { $ref: "#/components/responses/NotFound" },
           "429": { $ref: "#/components/responses/TooManyRequests" },
           "503": { $ref: "#/components/responses/ServiceUnavailable" },
         },
@@ -282,6 +310,20 @@ const OPENAPI_DOCUMENT = {
           "400": { $ref: "#/components/responses/BadRequest" },
           "401": { $ref: "#/components/responses/Unauthorized" },
           "403": { $ref: "#/components/responses/Forbidden" },
+          "429": { $ref: "#/components/responses/TooManyRequests" },
+          "503": { $ref: "#/components/responses/ServiceUnavailable" },
+        },
+      },
+    },
+    "/api/agents/{id}/upvote": {
+      post: {
+        summary: "Upvote a CLI tool or MCP server",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          "200": { description: "OK" },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "404": { $ref: "#/components/responses/NotFound" },
           "429": { $ref: "#/components/responses/TooManyRequests" },
           "503": { $ref: "#/components/responses/ServiceUnavailable" },
         },
