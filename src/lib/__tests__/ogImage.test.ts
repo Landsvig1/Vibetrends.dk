@@ -27,6 +27,11 @@ describe("titleFontSize", () => {
     expect(titleFontSize("Zod")).toBe(120);
     expect(titleFontSize("vercel-react-best-practices")).toBeLessThan(60);
   });
+  // Both ran past the 412px text column of the screenshot card at one step up.
+  it("allows for wide capitals and long compounds in a narrow column", () => {
+    expect(titleFontSize("GodOst", 412, 200)).toBeLessThan(120);
+    expect(titleFontSize("Spillekortmarked", 412, 200)).toBeLessThan(54);
+  });
 });
 
 describe("loadScreenshot", () => {

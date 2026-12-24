@@ -23,11 +23,14 @@ const WASH = "#F0F4EF";
 const PANEL_WIDTH = 330;
 const TEXT_WIDTH = ogSize.width - PANEL_WIDTH - 64 - 48;
 const SUBTITLE_MAX = 110;
+const SHOT_PANEL_WIDTH = 700;
+const SHOT_TEXT_WIDTH = ogSize.width - SHOT_PANEL_WIDTH - 56 - 32;
+const SHOT_SUBTITLE_MAX = 75;
+const SHOT_TITLE_MAX_HEIGHT = 200;
 // A feed shows the card at roughly a third of its size, and LinkedIn's compact
 // layout smaller still, so nothing here is set below 30px.
-const TITLE_SIZES = [120, 104, 88, 76, 64, 54];
-// Average advance of Plus Jakarta Sans 800 at -0.025em, as a share of the size.
-const GLYPH_WIDTH = 0.55;
+const TITLE_SIZES = [120, 104, 88, 76, 64, 54, 46];
+const TITLE_MAX_HEIGHT = 270;
 
 const IMAGE_TIMEOUT_MS = 4000;
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -62,24 +65,36 @@ export function clipText(text: string, max: number): string {
   return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).replace(/[\s.,:;(-]+$/, "")}…`;
 }
 
-/** Largest title size that keeps every word whole and the title within three lines. */
-export function titleFontSize(title: string, width = TEXT_WIDTH): number {
+/** Approximate width of Plus Jakarta Sans 800 at -0.025em, in ems. */
+function textWidthEm(text: string): number {
+  let width = 0;
+  for (const char of text) {
+    if (/[\sfijlrtI.,:;'’!()|-]/.test(char)) width += 0.35;
+    else if (/[\p{Lu}mwæ]/u.test(char)) width += 0.8;
+    else width += 0.6;
+  }
+  return width;
+}
+
+/** Largest title size that keeps every word whole and the title within maxHeight. */
+export function titleFontSize(title: string, width = TEXT_WIDTH, maxHeight = TITLE_MAX_HEIGHT): number {
   const words = title.split(/\s+/);
   const fits = TITLE_SIZES.find((size) => {
-    const perLine = Math.floor(width / (size * GLYPH_WIDTH));
+    const lineEm = width / size;
     let lines = 1;
     let used = 0;
     for (const word of words) {
-      if (word.length > perLine) return false;
-      const next = used ? used + 1 + word.length : word.length;
-      if (next > perLine) {
+      const wordEm = textWidthEm(word);
+      if (wordEm > lineEm) return false;
+      const next = used ? used + 0.35 + wordEm : wordEm;
+      if (next > lineEm) {
         lines += 1;
-        used = word.length;
+        used = wordEm;
       } else {
         used = next;
       }
     }
-    return lines * size <= 270;
+    return lines * size * 1.05 <= maxHeight;
   });
   return fits ?? TITLE_SIZES[TITLE_SIZES.length - 1];
 }
@@ -166,6 +181,7 @@ function TextCard({ label, title, subtitle }: { label?: string; title: string; s
               fontWeight: 800,
               letterSpacing: "-0.025em",
               lineHeight: 1.05,
+              textWrap: "balance",
               color: INK,
             }}
           >
@@ -191,61 +207,69 @@ function TextCard({ label, title, subtitle }: { label?: string; title: string; s
   );
 }
 
-function ScreenshotCard({ title, screenshot }: { title: string; screenshot: string }) {
+/** Same split as TextCard, with the screenshot on the forest panel in place of the koala. */
+function ScreenshotCard({ title, subtitle, screenshot }: { title: string; subtitle?: string; screenshot: string }) {
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        width: "100%",
-        height: "100%",
-        background: PAPER,
-        padding: "0 56px",
-        overflow: "hidden",
-      }}
-    >
+    <div style={{ display: "flex", width: "100%", height: "100%", background: PAPER }}>
       <div
         style={{
           display: "flex",
-          alignItems: "center",
+          flexDirection: "column",
           justifyContent: "space-between",
-          height: 150,
-          flexShrink: 0,
+          width: ogSize.width - SHOT_PANEL_WIDTH,
+          padding: "56px 32px 56px 56px",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <Koala size={52} color={FOREST} ground={PAPER} />
+          <div style={{ display: "flex", fontSize: 34, fontWeight: 800, color: FOREST }}>vibetrends.dk</div>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+          <div
+            style={{
+              display: "flex",
+              fontSize: titleFontSize(title, SHOT_TEXT_WIDTH, SHOT_TITLE_MAX_HEIGHT),
+              fontWeight: 800,
+              letterSpacing: "-0.025em",
+              lineHeight: 1.05,
+              textWrap: "balance",
+              color: INK,
+            }}
+          >
+            {title}
+          </div>
+          {subtitle ? (
+            <div style={{ display: "flex", fontSize: 32, color: MUTED, lineHeight: 1.35 }}>{subtitle}</div>
+          ) : null}
+        </div>
+      </div>
+      {/* 16:9 like the stored screenshots, running off the right edge so the
+          page's headline, usually top left, stays readable in a feed. */}
+      <div
+        style={{
+          display: "flex",
+          position: "relative",
+          width: SHOT_PANEL_WIDTH,
+          height: ogSize.height,
+          background: FOREST,
+          overflow: "hidden",
         }}
       >
         <div
           style={{
             display: "flex",
-            maxWidth: 740,
-            fontSize: title.length > 18 ? 44 : 68,
-            fontWeight: 800,
-            letterSpacing: "-0.025em",
-            lineHeight: 1.05,
-            color: INK,
+            position: "absolute",
+            left: 48,
+            top: 94,
+            width: 784,
+            height: 441,
+            borderRadius: 16,
+            overflow: "hidden",
           }}
         >
-          {title}
+          {/* eslint-disable-next-line @next/next/no-img-element -- satori renders plain img only */}
+          <img src={screenshot} alt="" width={784} height={441} style={{ objectFit: "cover", objectPosition: "top" }} />
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <Koala size={60} color={FOREST} ground={PAPER} />
-          <div style={{ display: "flex", fontSize: 34, fontWeight: 800, color: FOREST }}>vibetrends.dk</div>
-        </div>
-      </div>
-      {/* 16:9 like the stored screenshots, running off the bottom edge so the
-          top of the page, where the product shows itself, stays large. */}
-      <div
-        style={{
-          display: "flex",
-          flexShrink: 0,
-          width: 1088,
-          height: 612,
-          border: `1px solid ${BORDER}`,
-          borderRadius: 16,
-          overflow: "hidden",
-        }}
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element -- satori renders plain img only */}
-        <img src={screenshot} alt="" width={1088} height={612} style={{ objectFit: "cover", objectPosition: "top" }} />
       </div>
     </div>
   );
@@ -253,7 +277,7 @@ function ScreenshotCard({ title, screenshot }: { title: string; screenshot: stri
 
 /**
  * Render a branded 1200x630 OpenGraph card. With a usable `imageUrl` the
- * screenshot carries the card; otherwise it is text beside the koala.
+ * screenshot sits beside the text; otherwise the koala does.
  */
 export async function renderOgImage({
   label,
@@ -268,16 +292,17 @@ export async function renderOgImage({
 }) {
   const [{ regular, extraBold }, screenshot] = await Promise.all([loadFonts(), loadScreenshot(imageUrl)]);
   const heading = clipText(title, 70);
+  const plain = subtitle ? plainTextDescription(subtitle) : undefined;
 
   return new ImageResponse(
     screenshot ? (
-      <ScreenshotCard title={heading} screenshot={screenshot} />
-    ) : (
-      <TextCard
-        label={label}
+      <ScreenshotCard
         title={heading}
-        subtitle={subtitle ? clipText(plainTextDescription(subtitle), SUBTITLE_MAX) : undefined}
+        subtitle={plain && clipText(plain, SHOT_SUBTITLE_MAX)}
+        screenshot={screenshot}
       />
+    ) : (
+      <TextCard label={label} title={heading} subtitle={plain && clipText(plain, SUBTITLE_MAX)} />
     ),
     {
       ...ogSize,
