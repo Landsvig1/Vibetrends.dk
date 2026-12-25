@@ -857,3 +857,34 @@ describe("POST /api/mcp (stateless protocol 2026-07-28)", () => {
     expect((await probe.json()).error.code).toBe(-32601);
   });
 });
+
+describe("POST /api/mcp (Origin check)", () => {
+  const upvote = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "upvote_skill", arguments: { skillId: "s1" } } };
+
+  beforeEach(() => {
+    vi.mocked(resolveRequestIdentity).mockResolvedValue(MOCK_IDENTITY as never);
+  });
+
+  it.each([
+    "https://evil.example",
+    "http://vibetrends.dk",
+    "https://vibetrends.dk.evil.example",
+    "http://localhost:3000",
+    "null",
+    "",
+  ])("rejects Origin %j before doing anything", async (origin) => {
+    const res = await POST(rpc(upvote, { origin }));
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.error.code).toBe(-32600);
+    expect(body).not.toHaveProperty("id");
+    expect(checkRateLimit).not.toHaveBeenCalled();
+    expect(db.upvoteSkill).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "https://vibetrends.dk", "vscode-webview://abc123"])("accepts Origin %j", async (origin) => {
+    const res = await POST(rpc(upvote, origin === undefined ? {} : { origin }));
+    expect(res.status).toBe(200);
+    expect(db.upvoteSkill).toHaveBeenCalledOnce();
+  });
+});

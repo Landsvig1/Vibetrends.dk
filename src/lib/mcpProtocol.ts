@@ -15,6 +15,8 @@
  * recognised, so returning one of them to a legacy caller would strand it.
  */
 
+import { SITE_ORIGIN } from "@/lib/agentSurface";
+
 export const LEGACY_PROTOCOL_VERSION = "2025-06-18";
 export const MODERN_PROTOCOL_VERSION = "2026-07-28";
 
@@ -36,6 +38,27 @@ export interface ProtocolError {
   code: number;
   message: string;
   data?: unknown;
+}
+
+/**
+ * Whether a request may use the endpoint, judged by its Origin header. The
+ * spec requires this so a web page cannot drive the endpoint through a
+ * visitor's browser.
+ *
+ * MCP clients run outside the browser and normally send no Origin. Desktop
+ * apps may send an app scheme such as vscode-webview://, which no web page can
+ * claim, so those pass too. "null" does not: a sandboxed iframe on any page
+ * sends it.
+ */
+export function isAllowedOrigin(headers: Headers): boolean {
+  const origin = headers.get("origin");
+  if (origin === null || origin === SITE_ORIGIN) return true;
+  try {
+    const { protocol } = new URL(origin);
+    return protocol !== "http:" && protocol !== "https:";
+  } catch {
+    return false;
+  }
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

@@ -36,6 +36,7 @@ import {
   LEGACY_PROTOCOL_VERSION,
   MODERN_PROTOCOL_VERSION,
   SERVER_INFO,
+  isAllowedOrigin,
   isModernRequest,
   modernClientName,
   modernResult,
@@ -729,6 +730,14 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (!isAllowedOrigin(request.headers)) {
+    // Not recorded, for the same reason as the rate-limit rejection below.
+    return NextResponse.json(
+      { jsonrpc: "2.0", error: { code: INVALID_REQUEST, message: "Forbidden: requests from this Origin are not accepted" } },
+      { status: 403 },
+    );
+  }
+
   const ip = getClientIp(request);
   const withinLimit = await checkRateLimit(
     `mcp:${hashIp(ip)}`,
