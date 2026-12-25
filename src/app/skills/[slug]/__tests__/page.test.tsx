@@ -20,7 +20,17 @@ vi.mock("../SkillDocSection", () => ({
 }));
 
 import { getSkillBySlug } from "@/lib/db";
+import ConnectBlock from "@/app/components/ConnectBlock";
+import SkillDocSection from "../SkillDocSection";
 import { SkillDetailContent } from "../page";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+function* walk(node: any): Generator<any> {
+  if (node === null || node === undefined || typeof node !== "object") return;
+  if (Array.isArray(node)) { for (const n of node) yield* walk(n); return; }
+  yield node;
+  yield* walk(node.props?.children);
+}
 
 const getSkillBySlugMock = vi.mocked(getSkillBySlug);
 
@@ -53,6 +63,21 @@ describe("SkillDetailContent — /skills/[slug]", () => {
 
     // Resolved by slug, never by id: the id path is the proxy's job.
     expect(getSkillBySlugMock).toHaveBeenCalledWith("anthropic-skills-pack", "da");
+  });
+
+  // Phones stack in source order, so documentation placed first buries the
+  // install command thousands of pixels down.
+  it("puts the install block after the title and before the documentation", async () => {
+    getSkillBySlugMock.mockResolvedValue({
+      id: "s1", slug: "s", title: "S", description: "d", category: "agent-methodology",
+      categoryLabel: "Agents & Tools", vibeCoder: "kasper", vibeCoderTitle: "x",
+      rating: 0, reviewsCount: 0, upvotes: 0, tags: [],
+    });
+    const types = [...walk(await SkillDetailContent({ params: Promise.resolve({ slug: "s" }) }))].map((n) => n.type);
+    const [title, install, doc] = ["h1", ConnectBlock, SkillDocSection].map((x) => types.indexOf(x));
+    expect(title).toBeGreaterThan(-1);
+    expect(install).toBeGreaterThan(title);
+    expect(doc).toBeGreaterThan(install);
   });
 
   it("calls notFound when skill does not exist", async () => {

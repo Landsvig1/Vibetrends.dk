@@ -6,6 +6,7 @@ vi.mock("../AgentActionSection", () => ({ default: () => null }));
 vi.mock("../ConnectBlock", () => ({ default: () => null }));
 
 import { getRelatedAgents } from "@/lib/db";
+import ConnectBlock from "../ConnectBlock";
 import AgentDetailView, { RelatedTools } from "../AgentDetailView";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -34,6 +35,20 @@ describe("AgentDetailView tag links", () => {
   it("uses the mcp hub for MCP entries", () => {
     const hrefs = links(AgentDetailView({ agent: agent({ category: "MCP Server" }), backHref: "/mcp" }));
     expect(hrefs).toContain("/mcp?q=aula");
+  });
+});
+
+// Phones stack in source order, so anything placed first pushes the install
+// block down.
+describe("AgentDetailView phone order", () => {
+  it("puts the install block after the title and before the prompt and related tools", () => {
+    const nodes = [...walk(AgentDetailView({ agent: agent({ systemPrompt: "PROMPT" }), backHref: "/cli" }))];
+    const title = nodes.findIndex(n => n.type === "h1");
+    const install = nodes.findIndex(n => n.type === ConnectBlock);
+    expect(title).toBeGreaterThan(-1);
+    expect(install).toBeGreaterThan(title);
+    expect(nodes.indexOf("PROMPT")).toBeGreaterThan(install);
+    expect(nodes.findIndex(n => n.type === RelatedTools)).toBeGreaterThan(install);
   });
 });
 
