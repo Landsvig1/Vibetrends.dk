@@ -157,11 +157,11 @@ export async function SkillDetailContent({ params }: { params: Promise<{ slug: s
         </span>
       </nav>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
-        {/* min-w-0: a grid item defaults to min-width:auto, so a wide <pre> in
-            the fetched documentation would widen the whole track and scroll the
-            page sideways instead of scrolling inside its own block. */}
-        <div className="lg:col-span-2 min-w-0 space-y-8">
+      {/* Source order is the phone order: header, install, documentation. From lg
+          the install block spans both rows of the right column. The 1fr second row
+          absorbs a sidebar taller than the header, so no gap opens under it. */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 lg:grid-rows-[auto_1fr] gap-x-10 gap-y-8">
+        <div className="lg:col-span-2 min-w-0">
           <div className="p-8 rounded-2xl glass-panel border border-card-border space-y-6 shadow-2xl">
             {/* Header Badges & Action Buttons (/layout) */}
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -281,13 +281,10 @@ export async function SkillDetailContent({ params }: { params: Promise<{ slug: s
               )}
             </div>
           </div>
-
-          {/* Renders nothing when the skill has no stored SKILL.md/README.md. */}
-          <SkillDocSection id={skill.id} />
         </div>
 
         {/* Sidebar Column (/distill: removed redundant details box) */}
-        <div className="min-w-0 space-y-6">
+        <div className="min-w-0 lg:col-start-3 lg:row-start-1 lg:row-span-2">
           <div id="connect" className="scroll-mt-24">
             <ConnectBlock
               feedType="skills"
@@ -295,6 +292,14 @@ export async function SkillDetailContent({ params }: { params: Promise<{ slug: s
               lang="da"
             />
           </div>
+        </div>
+
+        {/* min-w-0: a grid item defaults to min-width:auto, so a wide <pre> in
+            the fetched documentation would widen the whole track and scroll the
+            page sideways instead of scrolling inside its own block. */}
+        <div className="lg:col-span-2 min-w-0">
+          {/* Renders nothing when the skill has no stored SKILL.md/README.md. */}
+          <SkillDocSection id={skill.id} />
         </div>
       </div>
     </div>

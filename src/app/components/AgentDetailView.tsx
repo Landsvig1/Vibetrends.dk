@@ -93,9 +93,13 @@ export default function AgentDetailView({
         Tilbage til Registry
       </Link>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
-        {/* Left: Agent Info & System Prompt */}
-        <div className="lg:col-span-2 space-y-8">
+      {/* Source order is the phone order: header, install and actions, then the
+          prompt and related tools. From lg the sidebar spans both rows of the right
+          column. The 1fr second row absorbs a sidebar taller than the header, so no
+          gap opens under it. */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 lg:grid-rows-[auto_1fr] gap-x-10 gap-y-8">
+        {/* Left, top: Agent Info */}
+        <div className="lg:col-span-2 min-w-0">
           <div className="p-8 rounded-2xl glass-panel border border-card-border space-y-6 shadow-2xl relative overflow-hidden">
             <div className="absolute top-0 right-0 p-8 opacity-5">
                <Cpu className="h-32 w-32" />
@@ -165,36 +169,12 @@ export default function AgentDetailView({
                )}
             </div>
           </div>
-
-          {/* System Prompt / Instructions Section */}
-          {agent.systemPrompt && agent.systemPrompt.trim().length > 0 && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                 <h3 className="text-lg font-bold text-foreground flex items-center">
-                   <Terminal className="h-5 w-5 mr-2 text-accent-primary" />
-                   {agent.category === "MCP Server" ? "Instruktioner & Kontekst" : "System Prompt"}
-                 </h3>
-                 <span className="text-[10px] text-text-secondary font-mono uppercase tracking-widest bg-background px-2 py-1 rounded border border-card-border">
-                   Raw Output
-                 </span>
-              </div>
-              <div className="relative group">
-                 <div className="relative p-6 rounded-2xl bg-background border border-card-border font-mono text-sm text-text-secondary leading-relaxed whitespace-pre-wrap overflow-x-auto shadow-inner">
-                    {agent.systemPrompt}
-                 </div>
-              </div>
-            </div>
-          )}
-
-          <Suspense fallback={null}>
-            <RelatedTools agent={agent} />
-          </Suspense>
         </div>
 
         {/* Right: Actions & Stats. min-w-0 because a grid item defaults to
             min-width:auto, so ConnectBlock's <pre> config snippet would widen
             the track instead of scrolling inside itself. */}
-        <div className="min-w-0 space-y-6">
+        <div className="min-w-0 space-y-6 lg:col-start-3 lg:row-start-1 lg:row-span-2">
            <ConnectBlock
              feedType={feedType}
              item={{ slug: agent.slug, name: agent.name, installCommand: agent.installCommand, source: agent.sourceUrl }}
@@ -221,6 +201,33 @@ export default function AgentDetailView({
                 </p>
               )}
            </div>
+        </div>
+
+        {/* Left, below: System Prompt & Related */}
+        <div className="lg:col-span-2 min-w-0 space-y-8">
+          {/* System Prompt / Instructions Section */}
+          {agent.systemPrompt && agent.systemPrompt.trim().length > 0 && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                 <h3 className="text-lg font-bold text-foreground flex items-center">
+                   <Terminal className="h-5 w-5 mr-2 text-accent-primary" />
+                   {agent.category === "MCP Server" ? "Instruktioner & Kontekst" : "System Prompt"}
+                 </h3>
+                 <span className="text-[10px] text-text-secondary font-mono uppercase tracking-widest bg-background px-2 py-1 rounded border border-card-border">
+                   Raw Output
+                 </span>
+              </div>
+              <div className="relative group">
+                 <div className="relative p-6 rounded-2xl bg-background border border-card-border font-mono text-sm text-text-secondary leading-relaxed whitespace-pre-wrap overflow-x-auto shadow-inner">
+                    {agent.systemPrompt}
+                 </div>
+              </div>
+            </div>
+          )}
+
+          <Suspense fallback={null}>
+            <RelatedTools agent={agent} />
+          </Suspense>
         </div>
       </div>
     </div>
